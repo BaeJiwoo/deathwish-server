@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using BepuPhysics;
 using DeathWish.Protocol;
 using DeathWish.Server;
 using DotNetty.Buffers;
@@ -11,8 +12,30 @@ internal static partial class AnimationWorldTests
     {
         VerifyBarrierProtocol();
         VerifyBarrierLife();
+        VerifyBarrierPassage();
         VerifyBarrierShots();
         VerifyBarrierPlacementAgainstTerrain();
+    }
+
+    private static void VerifyBarrierPassage()
+    {
+        var world = new GameWorld(1);
+        using var physics = world.CreatePhysicsSimulation();
+        var owner = physics.AddPlayer(new Vector3(0, 0, -2));
+        var other = physics.AddPlayer(new Vector3(1, 0, 2));
+        var pose = new RigidPose(new Vector3(0, 1, 0), Quaternion.Identity);
+        Require(physics.TryAddBarrier(owner, pose, Vector3.UnitZ, out _), "Barrier placement succeeds");
+        physics.SetHorizontalVelocity(owner, 0, 5);
+        physics.SetHorizontalVelocity(other, 0, -5);
+        for (int tick = 0; tick < 30; tick++)
+        {
+            physics.Step(TICK_SECONDS);
+        }
+        Require(physics.GetMotion(owner).FootPositionMeters.Z > 0.5f &&
+            physics.GetMotion(other).FootPositionMeters.Z < -0.5f,
+            "Both the owner and another player cross the active barrier in opposite directions");
+        Console.WriteLine("PASS barrier passage for owner and other player");
+        world.Shutdown();
     }
 
     private static void VerifyBarrierProtocol()
@@ -102,8 +125,8 @@ internal static partial class AnimationWorldTests
             Summon(caster, 9000);
             SendMovement(caster, 0, 0, 1);
             Tick(world, 30);
-            Vector3 blocked = world.GetPlayers().Single(p => p.PlayerId == owner.PlayerId).Position;
-            Require(blocked.Z > feet.Z + .5f && blocked.Z < center.Z - .2f, "The active barrier blocks sustained player movement");
+            Vector3 passed = world.GetPlayers().Single(p => p.PlayerId == owner.PlayerId).Position;
+            Require(passed.Z > center.Z + .2f, "The caster walks through the active barrier");
             Require(BarrierRosters(caster).All(roster => roster.Length == 1 && roster[0].Equals(barrier)),
                 "Recasting during the active wall neither rotates nor extends it");
             Tick(otherWorld, TICKS_PER_SNAPSHOT);
@@ -125,7 +148,7 @@ internal static partial class AnimationWorldTests
             caster.CloseAsync().GetAwaiter().GetResult();
             Tick(world, TICKS_PER_SNAPSHOT);
             Require(BarrierRosters(observer).Last().Length == 0, "Owner departure removes the wall for remaining observers");
-            Console.WriteLine("PASS barrier lifecycle: late join, room isolation, movement blocking, expiry, recast and departure");
+            Console.WriteLine("PASS barrier lifecycle: late join, room isolation, movement, expiry, cooldown and departure");
         }
         finally
         {

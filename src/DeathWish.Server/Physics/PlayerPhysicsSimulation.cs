@@ -42,7 +42,7 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
 
     public PlayerPhysicsSimulation(IReadOnlyList<Collider> staticColliders, float gravityMetersPerSecondSquared)
     {
-        _simulation = Simulation.Create(_pool, new PlayerContactCallbacks(),
+        _simulation = Simulation.Create(_pool, new PlayerContactCallbacks(_barrierHandles),
             new GravityIntegrator(gravityMetersPerSecondSquared), new SolveDescription(SOLVER_ITERATIONS, SUBSTEPS));
         _playerShape = _simulation.Shapes.Add(CreatePlayerHull(PLAYER_HEIGHT_METERS, out _centerHeightMeters));
         _crouchedShape = _simulation.Shapes.Add(CreatePlayerHull(CROUCHED_HEIGHT_METERS, out _crouchedCenterHeightMeters));
@@ -92,7 +92,7 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
             var slab = new Box(PLAYER_WIDTH_METERS - 2 * CLEARANCE_TOLERANCE_METERS,
                 2 * CLEARANCE_TOLERANCE_METERS, PLAYER_DEPTH_METERS - 2 * CLEARANCE_TOLERANCE_METERS);
             var pose = new RigidPose(top - Vector3.UnitY * CLEARANCE_TOLERANCE_METERS, Quaternion.Identity);
-            var query = new StandClearanceQuery();
+            var query = new StandClearanceQuery(_barrierHandles);
             _simulation.Sweep(slab, pose, new BodyVelocity(Vector3.UnitY),
                 PLAYER_HEIGHT_METERS - CROUCHED_HEIGHT_METERS, _pool, ref query);
             if (query.IsBlocked)
@@ -107,11 +107,12 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
         return wantsCrouch;
     }
 
-    private struct StandClearanceQuery : ISweepHitHandler
+    private struct StandClearanceQuery(HashSet<StaticHandle> barriers) : ISweepHitHandler
     {
         internal bool IsBlocked;
 
-        public bool AllowTest(CollidableReference collidable) => collidable.Mobility == CollidableMobility.Static;
+        public bool AllowTest(CollidableReference collidable) =>
+            collidable.Mobility == CollidableMobility.Static && !barriers.Contains(collidable.StaticHandle);
         public bool AllowTest(CollidableReference collidable, int childIndex) => AllowTest(collidable);
 
         public void OnHit(ref float maximumT, float t, in Vector3 location, in Vector3 normal, CollidableReference collidable)

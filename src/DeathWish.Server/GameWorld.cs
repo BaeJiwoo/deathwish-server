@@ -768,6 +768,7 @@ public sealed partial class GameWorld
         internal Vector3 DashDirection { get; set; }
         internal long DashEndsAtMicroseconds { get; set; }
         internal long NextDashAtMicroseconds { get; set; }
+        internal long NextBarrierAtMicroseconds { get; set; }
         internal double WalkPhaseSeconds { get; set; }
         internal short YawCentidegrees { get; set; }
         internal AimAngles? Aim { get; set; }

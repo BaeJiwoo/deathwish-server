@@ -10,6 +10,12 @@ internal readonly struct PlayerContactCallbacks : INarrowPhaseCallbacks
     private const float MAX_RECOVERY_METERS_PER_SECOND = 2;
     private const float CONTACT_FREQUENCY_HZ = 120;
     private const float CONTACT_DAMPING_RATIO = 1;
+    private readonly HashSet<StaticHandle> _barriers;
+
+    internal PlayerContactCallbacks(HashSet<StaticHandle> barriers)
+    {
+        _barriers = barriers;
+    }
 
     public void Initialize(Simulation simulation) { }
     public void Dispose() { }
@@ -17,7 +23,11 @@ internal readonly struct PlayerContactCallbacks : INarrowPhaseCallbacks
     public bool AllowContactGeneration(int workerIndex, CollidableReference a, CollidableReference b, ref float speculativeMargin)
     {
         // Player movement only resolves contacts with static level geometry.
-        return a.Mobility == CollidableMobility.Static || b.Mobility == CollidableMobility.Static;
+        if (a.Mobility == CollidableMobility.Static)
+        {
+            return !_barriers.Contains(a.StaticHandle);
+        }
+        return b.Mobility == CollidableMobility.Static && !_barriers.Contains(b.StaticHandle);
     }
 
     public bool ConfigureContactManifold<TManifold>(int workerIndex, CollidablePair pair, ref TManifold manifold,

@@ -7,6 +7,7 @@ namespace DeathWish.Server;
 
 public sealed partial class GameWorld
 {
+    private const long BARRIER_COOLDOWN_MICROSECONDS = 5_000_000;
     private readonly Dictionary<WorldAdmission, Barrier> _barriers = new();
     private readonly List<Barrier> _endedBarriers = new();
 
@@ -48,9 +49,14 @@ public sealed partial class GameWorld
                 continue;
             }
             hasNewSubscriber |= !player.HasReceivedBarrierRoster;
-            if (admission.Movement.TryTakeBarrierRequest(out short yaw) && player.State.IsAlive && !_barriers.ContainsKey(admission))
+            if (admission.Movement.TryTakeBarrierRequest(out short yaw) && player.State.IsAlive &&
+                now >= player.NextBarrierAtMicroseconds && !_barriers.ContainsKey(admission))
             {
-                changed |= TrySummonBarrier(admission, player, yaw, now);
+                if (TrySummonBarrier(admission, player, yaw, now))
+                {
+                    player.NextBarrierAtMicroseconds = checked(now + BARRIER_COOLDOWN_MICROSECONDS);
+                    changed = true;
+                }
             }
         }
         if (changed || hasNewSubscriber)
