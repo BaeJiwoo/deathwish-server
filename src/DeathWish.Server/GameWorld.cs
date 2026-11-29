@@ -9,6 +9,8 @@ namespace DeathWish.Server;
 
 public sealed class GameWorld
 {
+    private const int SHOT_DAMAGE = 25;
+    private const long RESPAWN_DELAY_MICROSECONDS = 5_000_000;
     private const double SNAPSHOT_INTERVAL_SECONDS = 0.1;
     private const double MICROSECONDS_PER_SECOND = 1_000_000;
     private const float FLOOR_SIDE_LENGTH_METERS = 100f;
@@ -90,7 +92,7 @@ public sealed class GameWorld
     {
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {
-            if (player.State.PlayerId != playerId || admission.IsDeparted || admission.Session.IsDisconnected)
+            if (player.State.PlayerId != playerId || !player.State.IsAlive || admission.IsDeparted || admission.Session.IsDisconnected)
             {
                 continue;
             }
@@ -145,7 +147,10 @@ public sealed class GameWorld
                 case WorldCommandType.Leave:
                     if (_players.Remove(admission, out WorldPlayer? leaving))
                     {
-                        _physics!.RemovePlayer(leaving.Body);
+                        if (leaving.State.IsAlive)
+                        {
+                            _physics!.RemovePlayer(leaving.Body);
+                        }
                         changed = true;
                     }
                     Commands.Release(admission);
@@ -199,6 +204,10 @@ public sealed class GameWorld
         var nearestCells = new HashSet<(int X, int Z)>();
         foreach (WorldPlayer player in _players.Values)
         {
+            if (!player.State.IsAlive)
+            {
+                continue;
+            }
             Vector3 foot = player.State.Position;
             bool outsideSpawnArea = MathF.Abs(foot.Y) >= PlayerPhysicsSimulation.PLAYER_HEIGHT_METERS ||
                 foot.X < SPAWN_MIN_X_METERS - 1 || foot.X > SPAWN_MAX_X_METERS + 1 ||
@@ -253,6 +262,7 @@ public sealed class GameWorld
         byte[]? animationFrame = null;
         byte[]? gaitFrame = null;
         byte[]? aimedGaitFrame = null;
+        byte[]? combatFrame = null;
         long timeMicroseconds = SimulationTimeMicroseconds;
         foreach (var pair in activePlayers)
         {
@@ -262,8 +272,9 @@ public sealed class GameWorld
             {
                 byte[] frame = admission.Mode switch
                 {
-                    SnapshotMode.Gait => gaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, false),
-                    SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => aimedGaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, true),
+                    SnapshotMode.Combat => combatFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Combat),
+                    SnapshotMode.Gait => gaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Gait),
+                    SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => aimedGaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.AimedGait),
                     SnapshotMode.BonePoses => animationFrame ??= EncodeAnimationSnapshot(positions, activePlayers, timeMicroseconds),
                     _ => positionFrame ??= SnapshotCodec.Encode(positions)
                 };
@@ -273,7 +284,7 @@ public sealed class GameWorld
     }
 
     private static byte[] EncodeGaitSnapshot(WorldSnapshot positions, KeyValuePair<WorldAdmission, WorldPlayer>[] activePlayers,
-        long timeMicroseconds, bool includesAim)
+        long timeMicroseconds, SnapshotMode mode)
     {
         var gait = new GaitPlayer[activePlayers.Length];
         for (int index = 0; index < gait.Length; index++)
@@ -282,9 +293,10 @@ public sealed class GameWorld
             double cycles = player.WalkPhaseSeconds / AnimationRig.WALK_DURATION_SECONDS;
             uint phase = unchecked((uint)(ulong)(cycles * GaitPlayer.PHASE_UNITS_PER_CYCLE));
             AimAngles aim = player.Aim ?? new AimAngles(player.YawCentidegrees, 0);
-            gait[index] = new GaitPlayer(player.State.PlayerId, player.YawCentidegrees, player.IsWalking, phase, aim);
+            gait[index] = new GaitPlayer(player.State.PlayerId, player.YawCentidegrees, player.IsWalking, phase, aim, player.State.Health, player.State.Life);
         }
-        return GaitSnapshotCodec.Encode(new GaitWorldSnapshot(positions, timeMicroseconds, gait), includesAim);
+        var snapshot = new GaitWorldSnapshot(positions, timeMicroseconds, gait);
+        return mode == SnapshotMode.Combat ? GaitSnapshotCodec.EncodeCombat(snapshot) : GaitSnapshotCodec.Encode(snapshot, mode == SnapshotMode.AimedGait);
     }
 
     private static byte[] EncodeAnimationSnapshot(WorldSnapshot positions, KeyValuePair<WorldAdmission, WorldPlayer>[] activePlayers,
@@ -311,7 +323,7 @@ public sealed class GameWorld
 
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {
-            if (admission.IsDeparted || admission.Session.IsDisconnected)
+            if (!player.State.IsAlive || admission.IsDeparted || admission.Session.IsDisconnected)
             {
                 continue;
             }
@@ -327,10 +339,11 @@ public sealed class GameWorld
             }
         }
 
+        bool changed = false;
         // All targets have this tick's aim before any shot is resolved.
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {
-            if (admission.IsDeparted || admission.Session.IsDisconnected)
+            if (!player.State.IsAlive || admission.IsDeparted || admission.Session.IsDisconnected)
             {
                 continue;
             }
@@ -338,7 +351,7 @@ public sealed class GameWorld
             {
                 if (ray.HasValue)
                 {
-                    SendRaycastResult(admission.Session, player, ray.Value);
+                    changed |= ResolveShot(admission.Session, player, ray.Value);
                     BroadcastShot(admission, player.State.PlayerId);
                 }
                 else if (!player.IsJumping && _gravityMetersPerSecondSquared > 0 && _physics.HasGroundSupport(player.Body))
@@ -355,11 +368,27 @@ public sealed class GameWorld
         {
             stageTimes.PhysicsTicks += Stopwatch.GetTimestamp() - physicsStarted;
         }
-        bool changed = false;
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {
             if (admission.IsDeparted || admission.Session.IsDisconnected)
             {
+                continue;
+            }
+
+            if (!player.State.IsAlive)
+            {
+                int rejectedShots = admission.Movement.DiscardDeadInput();
+                for (int index = 0; index < rejectedShots; index++)
+                {
+                    admission.Session.Send(ActionCodec.EncodeResult("Raycast rejected: player is dead"));
+                }
+                if (SimulationTimeMicroseconds >= player.RespawnAtMicroseconds)
+                {
+                    // Insert after physics so the first published foot position is exactly the origin.
+                    player.Body = _physics.AddPlayer(Vector3.Zero);
+                    player.State = player.State with { Position = Vector3.Zero, Health = GaitPlayer.MAX_HEALTH, Life = player.State.Life + 1 };
+                    changed = true;
+                }
                 continue;
             }
 
@@ -389,17 +418,17 @@ public sealed class GameWorld
         player.YawCentidegrees = checked((short)MathF.Round(MathF.Atan2(travel.X, travel.Z) * CENTIDEGREES_PER_RADIAN));
     }
 
-    private void SendRaycastResult(ClientSession session, WorldPlayer shooter, CameraRay ray)
+    private bool ResolveShot(ClientSession session, WorldPlayer shooter, CameraRay ray)
     {
         Vector3 origin = shooter.State.Position + ray.Offset;
         float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction);
         float closest = terrainDistance ?? float.PositiveInfinity;
-        long? targetId = null;
+        WorldPlayer? target = null;
         int hitBone = 0;
         Span<AnimationBonePose> bones = stackalloc AnimationBonePose[AnimationRig.BONE_COUNT];
         foreach ((WorldAdmission admission, WorldPlayer candidate) in _players)
         {
-            if (candidate == shooter || admission.IsDeparted || admission.Session.IsDisconnected)
+            if (candidate == shooter || !candidate.State.IsAlive || admission.IsDeparted || admission.Session.IsDisconnected)
             {
                 continue;
             }
@@ -423,7 +452,7 @@ public sealed class GameWorld
                     distance <= PlayerPhysicsSimulation.RAY_RANGE_METERS && distance < closest)
                 {
                     closest = distance;
-                    targetId = candidate.State.PlayerId;
+                    target = candidate;
                     hitBone = index;
                 }
             }
@@ -433,17 +462,35 @@ public sealed class GameWorld
         if (float.IsFinite(closest))
         {
             Vector3 point = origin + ray.Direction * closest;
-            string name = targetId.HasValue ? $"player {targetId}" : "terrain";
+            string name = target != null ? $"player {target.State.PlayerId}" : "terrain";
             result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {closest:F2} m");
-            if (targetId.HasValue)
+            if (target != null)
             {
+                ApplyShotDamage(target);
                 string bone = AnimationRig.Bones[hitBone].Name;
                 string zone = bone == "Head" ? "Head" : "Body";
                 result += $" [{zone}]";
-                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={targetId} zone={zone} bone={bone}");
+                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={target.State.PlayerId} zone={zone} bone={bone}");
             }
         }
         session.Send(ActionCodec.EncodeResult(result));
+        return target != null;
+    }
+
+    private void ApplyShotDamage(WorldPlayer target)
+    {
+        target.State = target.State with { Health = (byte)Math.Max(0, target.State.Health - SHOT_DAMAGE) };
+        if (!target.State.IsAlive)
+        {
+            _physics!.RemovePlayer(target.Body);
+            target.RespawnAtMicroseconds = SimulationTimeMicroseconds + RESPAWN_DELAY_MICROSECONDS;
+            target.IsWalking = false;
+            target.HasMovementIntent = false;
+            target.IsJumping = false;
+            target.WalkPhaseSeconds = 0;
+            target.YawCentidegrees = 0;
+            target.Aim = null;
+        }
     }
 
     private static float CalculateHitboxReachSquared()
@@ -467,7 +514,7 @@ public sealed class GameWorld
         byte[]? frame = null;
         foreach (WorldAdmission observer in _players.Keys)
         {
-            if (observer != shooter && observer.Mode == SnapshotMode.AimedGaitWithShots &&
+            if (observer != shooter && observer.Mode is (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat) &&
                 !observer.IsDeparted && !observer.Session.IsDisconnected)
             {
                 // The shooter already predicted the animation. Remote shots use the reliable FIFO, not the snapshot slot.
@@ -501,7 +548,8 @@ public sealed class GameWorld
         internal double WalkPhaseSeconds { get; set; }
         internal short YawCentidegrees { get; set; }
         internal AimAngles? Aim { get; set; }
-        internal BodyHandle Body { get; } = body;
+        internal long RespawnAtMicroseconds { get; set; }
+        internal BodyHandle Body { get; set; } = body;
         internal PlayerState State { get; set; } = state;
 
         internal void GetAnimationPose(Span<AnimationBonePose> destination)

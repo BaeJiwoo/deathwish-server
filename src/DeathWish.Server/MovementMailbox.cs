@@ -91,6 +91,25 @@ internal sealed class MovementMailbox
         }
     }
 
+    /// <summary>The world loop discards dead-player input and counts shots that still need a FIFO reply.</summary>
+    internal int DiscardDeadInput()
+    {
+        lock (_sync)
+        {
+            int rejectedShots = 0;
+            while (_actions.TryDequeue(out CameraRay? action))
+            {
+                if (action.HasValue)
+                {
+                    rejectedShots++;
+                }
+            }
+            _latest = new MoveInput(_latest.Sequence, 0, 0);
+            _latestAim = null;
+            return rejectedShots;
+        }
+    }
+
     internal void Close()
     {
         lock (_sync)
