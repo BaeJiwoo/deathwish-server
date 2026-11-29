@@ -84,8 +84,11 @@ def rebuild():
     if old is not None and not old.get("deathwish_caution"):
         raise ValueError(f"{NAME} is already used by another object")
     vertices, quads = [], []
+    # Paint only collision meshes when the scene separates them into a Collision collection.
+    collision = next((c for c in scene.collection.children_recursive if c.name == "Collision"), None)
     for obj in sorted(scene.objects, key=lambda item: item.name):
-        if obj.type == "MESH" and obj != old:
+        is_collider = collision is None or obj.name in collision.all_objects
+        if obj.type == "MESH" and obj != old and is_collider:
             add_ribbons(obj, vertices, quads)
     if not quads:
         raise ValueError("No exposed map edges found")

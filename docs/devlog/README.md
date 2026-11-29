@@ -63,4 +63,4 @@
 | [2026-11-27](2026-11-27.md) | ShooterPack eight-direction locomotion |
 
 | [2026-11-28](2026-11-28.md) | Local scenario bots, server metrics, EC2 automation and README |
-| [2026-11-29](2026-11-29.md) | Developer feature guides and validated PhysicsLab export |
+| [2026-11-29](2026-11-29.md) | Developer feature guides, validated PhysicsLab export, head/body hits, damage and respawn, moving-hitscan lag compensation, Atrium deathmatch map and Collision-collection export |

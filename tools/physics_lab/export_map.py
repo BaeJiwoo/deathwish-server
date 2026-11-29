@@ -1,4 +1,10 @@
-"""Run with Blender 4.2 in background mode. See maps/PhysicsLab/README.md."""
+"""Run with Blender 4.2 in background mode. See maps/PhysicsLab/README.md.
+
+Collision geometry comes from the meshes in a collection named "Collision" (child collections
+included). Meshes outside it are visual only and are not exported. A scene without that
+collection exports every mesh, as older maps expect. Empties named Spawn_* and JumpPad_*
+become optional "spawns" and "jumpPads" arrays; see features/map-generation/README.md.
+"""
 import argparse
 import json
 import math
@@ -6,6 +12,7 @@ import sys
 from pathlib import Path
 
 import bpy
+from mathutils import Vector
 
 
 def extract_object(obj, depsgraph, meters_per_unit):
@@ -38,7 +45,46 @@ def extract_object(obj, depsgraph, meters_per_unit):
         evaluated.to_mesh_clear()
 
 
-def write_map(destination, objects, caution):
+COLLISION_COLLECTION = "Collision"
+
+
+def collision_meshes(scene):
+    """Meshes in the scene's Collision collection, or every mesh when the scene has none."""
+    collection = next((c for c in scene.collection.children_recursive if c.name == COLLISION_COLLECTION), None)
+    if collection is None:
+        return None
+    meshes = {obj for obj in collection.all_objects if obj.type == "MESH"}
+    if not meshes:
+        raise ValueError(f"{COLLISION_COLLECTION} collection has no mesh objects")
+    return meshes
+
+
+def to_game(point, meters_per_unit):
+    x, y, z = point
+    return [round(value * meters_per_unit, 6) + 0.0 for value in (x, z, y)]
+
+
+def extract_marker(obj, meters_per_unit):
+    """Spawn_* and JumpPad_* empties become gameplay markers; other empties are ignored."""
+    position = to_game(obj.matrix_world.translation, meters_per_unit)
+    if obj.name.startswith("Spawn"):
+        forward = obj.matrix_world.to_3x3() @ Vector((0, 1, 0))
+        forward.z = 0
+        if forward.length == 0:
+            raise ValueError(f"{obj.name}: spawn must face a horizontal direction")
+        return "spawns", {"name": obj.name, "position": position,
+                          "forward": to_game(forward.normalized(), 1.0), "team": int(obj.get("team", 0))}
+    if obj.name.startswith("JumpPad"):
+        if "target" not in obj:
+            raise ValueError(f"{obj.name}: jump pad needs a target landing point")
+        return "jumpPads", {"name": obj.name, "position": position,
+                            "target": to_game(obj["target"], meters_per_unit),
+                            "apexHeight": float(obj.get("apex_height", 0)) * meters_per_unit,
+                            "radius": float(obj.get("radius", 1.0)) * meters_per_unit}
+    return None, None
+
+
+def write_map(destination, objects, caution, markers=None):
     def rows(items):
         return ",\n".join("        " + json.dumps(row, allow_nan=False) for row in items)
 
@@ -50,6 +96,10 @@ def write_map(destination, objects, caution):
             + '\n      ],\n      "triangles": [\n' + rows(obj["triangles"]) + '\n      ]\n    }'
         )
     decoration = ',\n  "caution": ' + json.dumps(caution, allow_nan=False) if caution else ''
+    # Optional gameplay markers; maps without them keep the original layout byte for byte.
+    for key, items in (markers or {}).items():
+        decoration += (',\n  "' + key + '": [\n'
+                       + ",\n".join("    " + json.dumps(item, allow_nan=False) for item in items) + '\n  ]')
     content = ('{\n  "version": 1,\n  "units": "meters",\n  "upAxis": "Y",\n'
                '  "frontFace": "clockwise",\n  "objects": [\n'
                + ",\n".join(blocks) + '\n  ]' + decoration + '\n}\n')
@@ -67,11 +117,23 @@ def main():
     depsgraph = bpy.context.evaluated_depsgraph_get()
     objects = []
     caution = None
+    markers = {}
+    colliders = collision_meshes(scene)
+    skipped = []
     for obj in sorted(scene.objects, key=lambda item: item.name):
+        if obj.type == "EMPTY":
+            key, marker = extract_marker(obj, scene.unit_settings.scale_length)
+            if key:
+                markers.setdefault(key, []).append(marker)
+            continue
         if obj.type != "MESH":
             continue
+        is_caution = bool(obj.get("deathwish_caution"))
+        if colliders is not None and not is_caution and obj not in colliders:
+            skipped.append(obj.name)
+            continue
         mesh = extract_object(obj, depsgraph, scene.unit_settings.scale_length)
-        if obj.get("deathwish_caution"):
+        if is_caution:
             if caution is not None:
                 raise ValueError("Expected one combined caution mesh")
             caution = mesh
@@ -79,7 +141,9 @@ def main():
             objects.append(mesh)
     if not objects:
         raise ValueError("scene has no collision mesh objects")
-    write_map(args.output, objects, caution)
+    if skipped:
+        print(f"Skipped {len(skipped)} visual-only meshes outside the {COLLISION_COLLECTION} collection")
+    write_map(args.output, objects, caution, markers)
 
 
 main()
