@@ -403,3 +403,15 @@ Unity captures message 23 from the same camera and snapshot interpolation sample
 The three positive times satisfy `first <= rendered <= second`. Unity uses identical timestamps when displaying a snapshot endpoint. The server requires published endpoints from the current shooter's life. A future endpoint, a render time older than 250 ms at processing, a bracket wider than 300 ms or unavailable shooter history receives a private message 10 containing `Raycast rejected: render time unavailable`. The server broadcasts message 21 only for accepted shots. Malformed wire lengths and unordered timestamps are protocol errors.
 
 Each player retains eight compact pose records from the room's 10 Hz snapshot stream. The server uses the two requested frames even when an intermediate snapshot was skipped by the client. It interpolates the shooter's feet and each eligible target's feet and bone orientations, rebuilds the oriented boxes along the rig, and tests them against the ray and static terrain. The nearest unobstructed hit applies damage to the current life. Death clears that player's history. Respawn and new admission start fresh. All queries run on the world loop without moving live physics bodies.
+## Summoned barriers
+
+After JoinAck, barrier-capable clients send an empty `SubscribeBarriers` request (type 27). The server sends the complete current room roster and replaces it after any change. This subscription works independently of the requested player snapshot format. Only subscribed players can request or receive barriers.
+
+| Message | Payload |
+| --- | --- |
+| 28 · SummonBarrier | Signed big-endian int16 horizontal camera yaw at the key press, in hundredths of a degree from −18,000 through +18,000. Zero faces +Z. |
+| 29 · BarrierRoster | Big-endian uint16 count, followed by one 30-byte record per active owner. An empty roster clears the room’s barrier list. |
+
+Each record carries owner ID (int64), world-space center X/Y/Z (three float32 values), yaw (int16 centidegrees) and expiry (int64 microseconds on the server simulation clock), in that order, all big-endian. Each owner can have one barrier, up to 1,024 records per room. The maximum payload is 30,722 bytes.
+
+A successful cast places a fixed 3 × 2 × 0.2 m wall centered 1.6 m forward and 1 m above the player's feet. The server checks placement, resolves player movement against the wall, and removes it five simulation seconds later or when the owner leaves. A repeated press during its lifetime has no effect. Rendered-time shots query the barriers present at the requested render time. A late subscriber receives any remaining lifetime on the original server clock.

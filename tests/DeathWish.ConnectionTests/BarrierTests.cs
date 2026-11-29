@@ -1,0 +1,262 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using DeathWish.Protocol;
+using DeathWish.Server;
+using DotNetty.Buffers;
+using DotNetty.Transport.Channels.Embedded;
+
+internal static partial class AnimationWorldTests
+{
+    private static void VerifyBarriers()
+    {
+        VerifyBarrierProtocol();
+        VerifyBarrierLife();
+        VerifyBarrierShots();
+        VerifyBarrierPlacementAgainstTerrain();
+    }
+
+    private static void VerifyBarrierProtocol()
+    {
+        Require(BarrierCodec.EncodeSubscribe().SequenceEqual(Convert.FromHexString("00001B")), "Barrier subscription has no payload");
+        Require(BarrierCodec.EncodeSummon(-9000).SequenceEqual(Convert.FromHexString("00021CDCD8")), "Summon carries a signed big-endian yaw");
+        foreach (short yaw in new short[] { -18_000, 0, 18_000 })
+        {
+            Require(BarrierCodec.DecodeSummon(BarrierCodec.EncodeSummon(yaw)[PacketCodec.HEADER_SIZE..]) == yaw, "Yaw endpoints round trip");
+        }
+        byte[] expected = Convert.FromHexString("00201D000101020304050607083F800000C00000003F000000DCD80102030405060708");
+        var state = new BarrierState(0x0102030405060708, 1, -2, .5f, -9000, 0x0102030405060708);
+        Require(BarrierCodec.EncodeRoster([state]).SequenceEqual(expected), "One 30-byte barrier record uses network byte order");
+        Require(BarrierCodec.EncodeRoster([]).SequenceEqual(Convert.FromHexString("00021D0000")), "An empty roster removes all barriers");
+        var reader = new PacketReader();
+        for (int index = 0; index < expected.Length - 1; index++)
+        {
+            reader.Feed(expected.AsSpan(index, 1), (_, _) => throw new Exception("Partial barrier roster dispatched"));
+        }
+        int received = 0;
+        reader.Feed(expected.AsSpan(expected.Length - 1), (type, bytes) =>
+        {
+            Require(type == MessageType.BarrierRoster && BarrierCodec.DecodeRoster(bytes).Single().Equals(state),
+                "Bytewise barrier frame restores owner, center, yaw and expiry");
+            received++;
+        });
+        Require(received == 1, "A complete barrier frame is dispatched once");
+
+        void Reject(Action parse)
+        {
+            try
+            {
+                parse();
+            }
+            catch (InvalidDataException)
+            {
+                return;
+            }
+            throw new Exception("Invalid barrier payload was accepted");
+        }
+        Reject(() => BarrierCodec.DecodeSummon([0]));
+        Reject(() => BarrierCodec.DecodeSummon([0x46, 0x51]));
+        Reject(() => BarrierCodec.DecodeRoster(expected[(PacketCodec.HEADER_SIZE + 1)..]));
+        Reject(() => BarrierCodec.EncodeRoster([state, state]));
+        byte[] invalid = expected[PacketCodec.HEADER_SIZE..];
+        BinaryPrimitives.WriteInt32BigEndian(invalid.AsSpan(sizeof(ushort) + sizeof(long)), BitConverter.SingleToInt32Bits(float.NaN));
+        Reject(() => BarrierCodec.DecodeRoster(invalid));
+        Console.WriteLine("PASS barrier protocol: signed yaw, roster bytes, incremental framing and validation");
+    }
+
+    private static void VerifyBarrierLife()
+    {
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 2, 8, 8, new ManualTimeProvider());
+        GameWorld world = rooms.GetWorlds()[0];
+        GameWorld otherWorld = rooms.GetWorlds()[1];
+        var caster = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var observer = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var outsider = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            JoinAck owner = Join(caster, world, SnapshotMode.Positions);
+            Join(outsider, otherWorld, SnapshotMode.Combat);
+            SubscribeBarriers(caster);
+            SubscribeBarriers(outsider);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Tick(otherWorld, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(caster).Last().Length == 0 && BarrierRosters(outsider).Last().Length == 0,
+                "Each subscriber starts with the current empty roster");
+            Vector3 feet = world.GetPlayers().Single().Position;
+            Summon(caster, 0);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            BarrierState barrier = BarrierRosters(caster).Last().Single();
+            Vector3 center = new(barrier.CenterX, barrier.CenterY, barrier.CenterZ);
+            Require(barrier.OwnerId == owner.PlayerId && barrier.YawCentidegrees == 0 &&
+                Vector3.Distance(center, feet + new Vector3(0, 1, 1.6f)) < .015f,
+                "The authoritative wall appears upright in front of the caster");
+            Require(barrier.ExpiresAtMicroseconds - BarrierTime(world.CurrentTick) is >= 4_899_999 and <= 5_000_001,
+                "The new wall lasts five simulated seconds");
+
+            Join(observer, world, SnapshotMode.Combat);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(observer).Count == 0, "Legacy mode receives no unsolicited barrier messages");
+            SubscribeBarriers(observer);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(observer).Last().Single().Equals(barrier), "A late subscriber receives the active wall");
+            Summon(caster, 9000);
+            SendMovement(caster, 0, 0, 1);
+            Tick(world, 30);
+            Vector3 blocked = world.GetPlayers().Single(p => p.PlayerId == owner.PlayerId).Position;
+            Require(blocked.Z > feet.Z + .5f && blocked.Z < center.Z - .2f, "The active barrier blocks sustained player movement");
+            Require(BarrierRosters(caster).All(roster => roster.Length == 1 && roster[0].Equals(barrier)),
+                "Recasting during the active wall neither rotates nor extends it");
+            Tick(otherWorld, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(outsider).All(roster => roster.Length == 0), "Wall updates stay inside the casting room");
+
+            while (BarrierTime(world.CurrentTick) < barrier.ExpiresAtMicroseconds + 201_000)
+            {
+                world.Tick(TICK_SECONDS);
+            }
+            Require(BarrierRosters(observer).Last().Length == 0 &&
+                world.GetPlayers().Single(p => p.PlayerId == owner.PlayerId).Position.Z > center.Z + .1f,
+                "At expiry the roster clears and the player walks through the former wall");
+            SendMovement(caster, 1, 0, 0);
+            Summon(caster, 9000);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            BarrierState recast = BarrierRosters(observer).Last().Single();
+            Require(recast.OwnerId == owner.PlayerId && recast.YawCentidegrees == 9000 &&
+                recast.ExpiresAtMicroseconds > barrier.ExpiresAtMicroseconds, "Expiry permits a fresh cast with new yaw");
+            caster.CloseAsync().GetAwaiter().GetResult();
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(observer).Last().Length == 0, "Owner departure removes the wall for remaining observers");
+            Console.WriteLine("PASS barrier lifecycle: late join, room isolation, movement blocking, expiry, recast and departure");
+        }
+        finally
+        {
+            outsider.FinishAndReleaseAll();
+            observer.FinishAndReleaseAll();
+            caster.FinishAndReleaseAll();
+            otherWorld.Shutdown();
+            world.Shutdown();
+        }
+    }
+
+    private static void VerifyBarrierShots()
+    {
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 2, 8, 8, new ManualTimeProvider());
+        GameWorld world = rooms.GetWorlds()[0];
+        var caster = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var target = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            JoinAck a = Join(caster, world, SnapshotMode.Combat);
+            JoinAck b = Join(target, world, SnapshotMode.Combat);
+            SubscribeBarriers(caster);
+            SubscribeBarriers(target);
+            Vector3 TargetFeet() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Position;
+            byte Health() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
+            SendMovement(target, 0, 0, -1);
+            Tick(world, 5);
+            SendMovement(target, 1, 0, 0);
+            Summon(caster, 0);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(caster).All(roster => roster.Length == 0), "Placement sweep rejects a wall through another player's body");
+            SendMovement(target, 2, 0, 1);
+            Tick(world, 18);
+            SendMovement(target, 3, 0, 0);
+            while (world.CurrentTick % TICKS_PER_SNAPSHOT != 0)
+            {
+                world.Tick(TICK_SECONDS);
+            }
+            ShotViewTime beforeCast = At(BarrierTime(world.CurrentTick));
+            Vector3 direction = Vector3.Normalize(new Vector3(TargetFeet().X - a.X, 0, TargetFeet().Z - a.Z));
+            Summon(caster, 0);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            BarrierState wall = BarrierRosters(caster).Last().Single();
+            ShotViewTime whileActive = At(BarrierTime(world.CurrentTick));
+            string prior = FireRendered(world, caster, Vector3.UnitY, direction, beforeCast);
+            Require(prior.StartsWith("Raycast hit player") && Health() == 75, "A shot rendered before spawn can reach the target");
+            string shielded = FireRendered(world, caster, Vector3.UnitY, direction, whileActive);
+            Require(shielded.StartsWith("Raycast hit terrain") && Health() == 75, "A shot rendered while the wall exists is blocked");
+            Vector3 offsetBeyondWall = Vector3.UnitY + 2.2f * direction;
+            string shoulder = FireRendered(world, caster, offsetBeyondWall, direction, whileActive);
+            Require(shoulder.StartsWith("Raycast hit terrain") && Health() == 75,
+                "A third-person camera beyond the wall still needs a clear path from the player's body");
+            caster.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(new CameraRay(Vector3.UnitY, direction))));
+            world.Tick(TICK_SECONDS);
+            Require(Health() == 75, "Current-time shots also respect the wall");
+            BarrierRosters(caster);
+            BarrierRosters(target);
+            SendMovement(target, 4, 0, -1);
+            Tick(world, 8);
+            SendMovement(target, 5, 0, 0);
+            Summon(target, 18_000);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(target).All(roster => roster.All(entry => entry.OwnerId == a.PlayerId)),
+                "A second player's barrier cannot overlap the existing wall");
+            direction = Vector3.Normalize(new Vector3(TargetFeet().X - a.X, 0, TargetFeet().Z - a.Z));
+            while (BarrierTime(world.CurrentTick) < wall.ExpiresAtMicroseconds)
+            {
+                world.Tick(TICK_SECONDS);
+            }
+            long previousSnapshot = (world.CurrentTick - 1) / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT;
+            string recentlyEnded = FireRendered(world, caster, Vector3.UnitY, direction, At(BarrierTime(previousSnapshot)));
+            Require(recentlyEnded.StartsWith("Raycast hit terrain") && Health() == 75, "Expired barriers still block shots rendered before expiry");
+            Tick(world, TICKS_PER_SNAPSHOT);
+            ShotViewTime afterExpiry = At(BarrierTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
+            string clear = FireRendered(world, caster, Vector3.UnitY, direction, afterExpiry);
+            Require(clear.StartsWith("Raycast hit player") && Health() == 50, "Shots rendered after expiry reach the target again");
+            Console.WriteLine("PASS barrier placement and shot occlusion before spawn, while active and across expiry");
+        }
+        finally
+        {
+            target.FinishAndReleaseAll();
+            caster.FinishAndReleaseAll();
+            world.Shutdown();
+        }
+    }
+
+    private static void VerifyBarrierPlacementAgainstTerrain()
+    {
+        var sessions = new SessionManager();
+        RoomManager rooms = CreateRoomWithWall(sessions);
+        GameWorld world = rooms.GetWorlds()[0];
+        var caster = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            Join(caster, world, SnapshotMode.Combat);
+            SubscribeBarriers(caster);
+            Summon(caster, 0);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(caster).Last().Length == 0, "A thin map wall blocks a summon even when the final placement is beyond it");
+            Summon(caster, 18_000);
+            Tick(world, TICKS_PER_SNAPSHOT);
+            Require(BarrierRosters(caster).Last().Length == 1, "A rejected placement does not consume the ability");
+            Console.WriteLine("PASS barrier sweep prevents casting through terrain");
+        }
+        finally
+        {
+            caster.FinishAndReleaseAll();
+            world.Shutdown();
+        }
+    }
+
+    private static long BarrierTime(long tick) => (long)Math.Round(tick * (double)TICK_SECONDS * 1_000_000);
+
+    private static void Summon(EmbeddedChannel channel, short yaw) =>
+        channel.WriteInbound(Unpooled.WrappedBuffer(BarrierCodec.EncodeSummon(yaw)));
+
+    private static void SubscribeBarriers(EmbeddedChannel channel) =>
+        channel.WriteInbound(Unpooled.WrappedBuffer(BarrierCodec.EncodeSubscribe()));
+
+    private static List<BarrierState[]> BarrierRosters(EmbeddedChannel channel)
+    {
+        var rosters = new List<BarrierState[]>();
+        while (channel.ReadOutbound<IByteBuffer>() is { } buffer)
+        {
+            byte[] frame = CopyFrame(buffer);
+            if ((MessageType)frame[2] == MessageType.BarrierRoster)
+            {
+                rosters.Add(BarrierCodec.DecodeRoster(frame[PacketCodec.HEADER_SIZE..]).ToArray());
+            }
+        }
+        return rosters;
+    }
+}

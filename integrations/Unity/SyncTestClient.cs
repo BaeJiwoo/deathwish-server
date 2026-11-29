@@ -13,7 +13,7 @@ using UnityEngine.UI;
 
 namespace DeathWish.Client
 {
-    public sealed class SyncTestClient : MonoBehaviour
+    public sealed partial class SyncTestClient : MonoBehaviour
     {
         private const float INPUT_INTERVAL_SECONDS = 1f / 30f;
         private const float LOOK_SENSITIVITY = 2f;
@@ -233,6 +233,11 @@ namespace DeathWish.Client
                     {
                         return;
                     }
+                    await client.SubscribeBarriersAsync(timeout.Token);
+                    if (generation != _generation)
+                    {
+                        return;
+                    }
 
                     SelectMap(ack.IsPhysicsLab);
                     _usesServerAnimation = useServerAnimation;
@@ -288,13 +293,18 @@ namespace DeathWish.Client
             bool canControl = LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
             if (canControl)
             {
-                if (Input.GetKeyDown(KeyCode.Q))
+                if (Input.GetKeyDown(KeyCode.V))
                 {
                     SwapShoulder();
                 }
                 _yawDegrees = Mathf.Repeat(_yawDegrees + Input.GetAxisRaw("Mouse X") * LOOK_SENSITIVITY, DEGREES_PER_TURN);
                 _pitchDegrees = Mathf.Clamp(_pitchDegrees - Input.GetAxisRaw("Mouse Y") * LOOK_SENSITIVITY,
                     MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
+                CaptureBarrierInput();
+            }
+            else
+            {
+                _pendingBarrier = null;
             }
 
             while (_client.TryReadRaycastResult(out string result))
@@ -374,6 +384,10 @@ namespace DeathWish.Client
                             await client.SendJumpAsync(timeout.Token);
                         }
                     }
+                    if (generation == _generation && TryTakeBarrierInput(out short barrierYaw))
+                    {
+                        await client.SendSummonBarrierAsync(barrierYaw, timeout.Token);
+                    }
                 }
             }
             catch (Exception error)
@@ -408,6 +422,7 @@ namespace DeathWish.Client
 
         private void ReadSnapshot(double nowSeconds)
         {
+            ApplyBarrierRoster(_client.LatestBarriers);
             GaitWorldSnapshot snapshot = _client.LatestGaitSnapshot;
             if (snapshot != null && (!_hasSnapshot || snapshot.Positions.ServerTick > _lastTick))
             {
@@ -434,6 +449,7 @@ namespace DeathWish.Client
                     if (player.Health == 0 || respawned)
                     {
                         _actions.Clear();
+                        _pendingBarrier = null;
                     }
                     SetLocalHealth(player.Health);
                 }
@@ -739,6 +755,10 @@ namespace DeathWish.Client
 
             float fraction = BlendFraction(nowSeconds);
             bool hasAnimation = _animationTimeline.TrySample(nowSeconds, out AnimationRenderSample animation);
+            if (hasAnimation)
+            {
+                RenderBarriers(animation.ShotTime.RenderMicroseconds);
+            }
             ReadShotEvents(nowSeconds, hasAnimation, animation);
             foreach (var player in _positions)
             {
@@ -896,7 +916,7 @@ namespace DeathWish.Client
         {
             if (_shoulderLabel != null)
             {
-                _shoulderLabel.text = _isLeftShoulder ? "Shoulder: Left [Q]" : "Shoulder: Right [Q]";
+                _shoulderLabel.text = _isLeftShoulder ? "Shoulder: Left [V]" : "Shoulder: Right [V]";
             }
         }
 
@@ -1027,6 +1047,7 @@ namespace DeathWish.Client
         private void ReleaseInput()
         {
             _actions.Clear();
+            _pendingBarrier = null;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             _nextInputSeconds = 0;
@@ -1049,6 +1070,7 @@ namespace DeathWish.Client
 
         private void OnDestroy()
         {
+            _barrierView?.Dispose();
             _feedback?.Dispose();
             _hitFeedback?.Dispose();
             foreach (Mesh mesh in _labMeshes)
@@ -1089,6 +1111,7 @@ namespace DeathWish.Client
             _positions.Clear();
             _blendStarts.Clear();
             _animationTimeline.Clear();
+            ClearBarriers();
             _combatPlayers.Clear();
             SetLocalHealth(GaitPlayer.MAX_HEALTH);
             _latestRayResult = string.Empty;

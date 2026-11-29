@@ -14,6 +14,7 @@ internal static partial class AnimationWorldTests
 
     internal static void Run()
     {
+        VerifyBarriers();
         VerifyRenderedShots();
         VerifyCombatLifecycle();
         VerifyWorldSnapshots();

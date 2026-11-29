@@ -7,7 +7,7 @@ using DeathWish.Server.Physics;
 
 namespace DeathWish.Server;
 
-public sealed class GameWorld
+public sealed partial class GameWorld
 {
     private const int SHOT_DAMAGE = 25;
     private const long RESPAWN_DELAY_MICROSECONDS = 5_000_000;
@@ -168,6 +168,7 @@ public sealed class GameWorld
             stageStarted = simulationStarted;
         }
         _simulationTimeSeconds += deltaTimeSeconds;
+        TickBarriers();
         changed |= StepPhysics(deltaTimeSeconds, isTimingEnabled, ref stageTimes);
         if (isTimingEnabled)
         {
@@ -227,25 +228,44 @@ public sealed class GameWorld
                 }
             }
         }
-        if (!occupied.Contains((0, 0)))
+        if (!occupied.Contains((0, 0)) && !IsSpawnBlockedByBarrier(Vector3.Zero))
         {
             return Vector3.Zero;
         }
 
         Vector3? crowdedFallback = null;
+        Vector3? guardedFallback = null;
         foreach ((int x, int z) in SpawnCells)
         {
+            var spawn = new Vector3(x, 0, z);
+            if (IsSpawnBlockedByBarrier(spawn))
+            {
+                if (!nearestCells.Contains((x, z)))
+                {
+                    guardedFallback ??= spawn;
+                }
+                continue;
+            }
             if (!occupied.Contains((x, z)))
             {
-                return new Vector3(x, 0, z);
+                return spawn;
             }
             if (crowdedFallback == null && !nearestCells.Contains((x, z)))
             {
-                crowdedFallback = new Vector3(x, 0, z);
+                crowdedFallback = spawn;
             }
         }
-        // The strips contain more grid cells than the room's admission capacity.
-        return crowdedFallback ?? throw new InvalidOperationException("Spawn area exhausted.");
+        if (crowdedFallback.HasValue)
+        {
+            return crowdedFallback.Value;
+        }
+        // Even if barriers cover every free ground cell, the strips contain more cells than players.
+        Vector3 fallback = guardedFallback ?? throw new InvalidOperationException("Spawn area exhausted.");
+        while (IsSpawnBlockedByBarrier(fallback))
+        {
+            fallback.Y += BarrierState.HEIGHT_METERS;
+        }
+        return fallback;
     }
 
     private void BroadcastSnapshot(long serverTick)
@@ -387,9 +407,10 @@ public sealed class GameWorld
                 }
                 if (SimulationTimeMicroseconds >= player.RespawnAtMicroseconds)
                 {
-                    // Insert after physics so the first published foot position is exactly the origin.
-                    player.Body = _physics.AddPlayer(Vector3.Zero);
-                    player.State = player.State with { Position = Vector3.Zero, Health = GaitPlayer.MAX_HEALTH, Life = player.State.Life + 1 };
+                    // Preserve the origin respawn unless a temporary wall occupies the player's standing volume.
+                    Vector3 spawn = IsSpawnBlockedByBarrier(Vector3.Zero) ? FindSpawnPosition() : Vector3.Zero;
+                    player.Body = _physics.AddPlayer(spawn);
+                    player.State = player.State with { Position = spawn, Health = GaitPlayer.MAX_HEALTH, Life = player.State.Life + 1 };
                     changed = true;
                 }
                 continue;
@@ -425,6 +446,7 @@ public sealed class GameWorld
     {
         ClientSession session = firingAdmission.Session;
         Vector3 shooterFeet = shooter.State.Position;
+        ShotPoseSample? historicalShooter = null;
         if (ray.ViewTime is ShotViewTime time)
         {
             long now = SimulationTimeMicroseconds;
@@ -436,10 +458,12 @@ public sealed class GameWorld
                 return false;
             }
             shooterFeet = sample.Feet;
+            historicalShooter = sample;
         }
         Vector3 origin = shooterFeet + ray.Offset;
-        float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction);
-        float closest = terrainDistance ?? float.PositiveInfinity;
+        float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction, includeBarriers: false);
+        long shotTime = ray.ViewTime?.RenderMicroseconds ?? SimulationTimeMicroseconds;
+        float closest = Math.Min(terrainDistance ?? float.PositiveInfinity, CastBarrierRay(origin, ray.Direction, shotTime));
         WorldPlayer? target = null;
         int hitBone = 0;
         Span<RigidPose> boxes = stackalloc RigidPose[AnimationRig.BONE_COUNT];
@@ -491,6 +515,12 @@ public sealed class GameWorld
         if (float.IsFinite(closest))
         {
             Vector3 point = origin + ray.Direction * closest;
+            if (target != null && TryBlockShoulderShot(shooter, historicalShooter, shotTime, point, out Vector3 coverPoint))
+            {
+                target = null;
+                point = coverPoint;
+                closest = Vector3.Distance(origin, coverPoint);
+            }
             string name = target != null ? $"player {target.State.PlayerId}" : "terrain";
             result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {closest:F2} m");
             if (target != null)
@@ -560,6 +590,8 @@ public sealed class GameWorld
     {
         Commands.Complete();
         _players.Clear();
+        _barriers.Clear();
+        _endedBarriers.Clear();
         _physics?.Dispose();
         _physics = null;
         Volatile.Write(ref _publishedPlayers, Array.Empty<PlayerState>());
@@ -574,6 +606,7 @@ public sealed class GameWorld
         private const int MAX_HIP_TWIST_CENTIDEGREES = 7_500;
 
         internal bool IsJumping { get; set; }
+        internal bool HasReceivedBarrierRoster { get; set; }
         internal bool HasMovementIntent { get; set; }
         internal bool IsWalking { get; set; }
         internal double WalkPhaseSeconds { get; set; }

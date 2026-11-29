@@ -52,6 +52,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Client build failed. The manifest repair has c
 New-Item -ItemType Directory -Force -Path (Join-Path $destination 'Scenes'), (Join-Path $destination 'Resources') | Out-Null
 Copy-Item -LiteralPath (Join-Path $repo 'maps/PhysicsLab/PhysicsLab.json') -Destination (Join-Path $destination 'Resources') -Force
 foreach ($file in @('SyncTestWorld.shader', 'SyncTestWorld.shader.meta', 'ShotFeedback.shader', 'ShotFeedback.shader.meta',
+    'BarrierField.shader', 'BarrierField.shader.meta',
     'ShooterAimPose.json', 'ShooterAimPose.json.meta', 'CharacterMatte.mat', 'CharacterMatte.mat.meta',
     'HeldRifle.prefab', 'HeldRifle.prefab.meta', 'HeldRifleArt.meta',
     'ShooterWalk.anim', 'ShooterWalk.anim.meta', 'ShooterStand.anim', 'ShooterStand.anim.meta',
@@ -68,6 +69,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/HeldRifleArt') -Desti
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SyncTestClient.cs') -Destination $destination -Force
 foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
     'CrosshairHitFeedback.cs', 'CrosshairHitFeedback.cs.meta',
+    'SyncTestClient.Barriers.cs', 'SyncTestClient.Barriers.cs.meta', 'BarrierWorldView.cs', 'BarrierWorldView.cs.meta',
     'ServerAnimationView.cs', 'ServerAnimationView.cs.meta', 'ShooterAimView.cs', 'ShooterAimView.cs.meta',
     'ClipGaitAnimator.cs', 'ClipGaitAnimator.cs.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $destination -Force

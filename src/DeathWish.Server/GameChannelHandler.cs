@@ -43,6 +43,23 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
         byte[] frame;
         switch (type)
         {
+            case MessageType.SubscribeBarriers:
+                if (payload.Length != 0)
+                {
+                    throw new InvalidDataException("Barrier subscription expects an empty payload.");
+                }
+                if (Session is not null)
+                {
+                    _rooms.GetActiveMailbox(Session.SessionId)?.SubscribeBarriers();
+                }
+                return;
+            case MessageType.SummonBarrier:
+                short barrierYaw = BarrierCodec.DecodeSummon(payload);
+                if (Session is not null)
+                {
+                    _rooms.GetActiveMailbox(Session.SessionId)?.RequestBarrier(barrierYaw);
+                }
+                return;
             case MessageType.Jump:
                 if (payload.Length != 0)
                 {

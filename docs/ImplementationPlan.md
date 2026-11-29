@@ -288,3 +288,6 @@ Implemented for review. Player hits reduce health by 25. At zero health the serv
 ## Moving hitscan
 
 Implemented for review. Message 23 pairs the queued camera ray with the displayed snapshot interval. The world loop resolves a bounded historical query and applies damage to the current life. The [November 29 replay and verification results](devlog/2026-11-29.md) cover all 30 recorded shots, cover, intentional misses, unavailable times and respawn. Live TCP verification remains pending.
+## Five-second barrier
+
+Implemented for review on the dedicated feature branch. The authoritative room validates the placement request, simulates the temporary wall, includes it in current and rewound shot queries, and distributes the roster to subscribed clients. Unity uses Q to summon and V to switch shoulders. See the [wire specification](Protocol.md#summoned-barriers).
