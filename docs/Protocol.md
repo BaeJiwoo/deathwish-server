@@ -120,7 +120,7 @@ Player IDs are supplied by the corresponding entries in the positional roster. T
 Rig ID 1 identifies the authored DeathWish rig and its joint order. A receiver can decode the fixed wire layout with an unfamiliar nonzero rig ID to report a mismatch without applying its angles.
 
 The world evaluates walk direction from committed planar travel after Bepu. Idle uses the standing pose and preserves the walk phase.
-Bone-linked diagnostic OBBs use the shared local box size and offset evaluated through the pose hierarchy.
+Bone-linked oriented boxes use the shared local size and offset evaluated through the pose hierarchy. The server uses these boxes for player hit detection.
 Existing ray hits use the Bepu colliders.
 To read the position and pose atomically, client callers use the `Positions` property of a single `LatestAnimatedSnapshot` value.
 
@@ -147,13 +147,24 @@ Unity joins with mode 4 using `JoinShootingRoomAsync`. A mode 3 observer using `
 
 Type 20 carries the same position roster and server clock as type 18. Each 11-byte player record begins with the seven gait bytes described above, followed by camera yaw at offset 7 and camera pitch at offset 9. Payload length is `22 + 31 × player count` bytes. The direction of travel and the camera heading can differ. A new observer receives current aim with the first snapshot. A player that has never supplied camera aim is shown facing its travel heading with zero pitch.
 
-An admitted client can send type 19 in any snapshot mode. Type 6 and type 19 share the sequence check. A later ordinary movement packet updates movement and retains the last accepted look orientation, as does movement expiry. A camera turn at rest changes neither the player's position nor its walk phase. Shots still carry the camera origin offset and forward vector captured at click time in message 9. The server evaluates that ray against the room's physics bodies.
+An admitted client can send type 19 in any snapshot mode. Type 6 and type 19 share the sequence check. A later ordinary movement packet updates movement and retains the last accepted look orientation, as does movement expiry. A camera turn at rest changes neither the player's position nor its walk phase. Shots carry the camera origin offset and forward vector captured at click time in message 9.
 
 ### Shot feedback
 
 On each accepted camera ray (message 9), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other mode 4 player already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
 
 The shooter captures the camera ray and visible muzzle before applying its local recoil. Observers use the event to animate the shooter's upper body and rifle. The server owns raycasts throughout.
+
+The server tests the camera ray up to 100 m against map geometry and other players' posed boxes. The nearest intersection determines the report. The head box yields `Head`; the torso and limbs yield `Body`. Message 10 carries one UTF-8 report per accepted shot. Examples:
+
+```text
+Raycast hit player 2 at (0.00, 1.64, 2.00), 4.00 m [Head]
+Raycast hit player 2 at (0.00, 1.20, 2.00), 4.00 m [Body]
+Raycast hit terrain at (0.00, 0.00, 2.00), 4.00 m
+Raycast miss
+```
+
+Deploy the updated Unity result parser with the server. Earlier Unity builds expect player reports to end at the distance.
 
 ## Lifecycle
 

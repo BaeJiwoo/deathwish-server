@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Diagnostics;
 using BepuPhysics;
+using BepuPhysics.Collidables;
 using DeathWish.Protocol;
 using DeathWish.Server.Physics;
 
@@ -28,6 +29,7 @@ public sealed class GameWorld
          where Math.Abs(z) >= SPAWN_MIN_ABS_Z_METERS
          orderby (x + 1) * (x + 1) + (z - SPAWN_MIN_ABS_Z_METERS) * (z - SPAWN_MIN_ABS_Z_METERS)
          select (x, z)).ToArray();
+    private static readonly float HitboxReachSquared = CalculateHitboxReachSquared();
 
     private readonly Dictionary<WorldAdmission, WorldPlayer> _players = new();
     private readonly bool _isPhysicsLab;
@@ -86,7 +88,6 @@ public sealed class GameWorld
     /// </summary>
     internal bool TryGetPlayerAnimationPose(long playerId, Span<AnimationBonePose> destination)
     {
-        Span<short> pitches = stackalloc short[AnimationRig.BONE_COUNT];
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {
             if (player.State.PlayerId != playerId || admission.IsDeparted || admission.Session.IsDisconnected)
@@ -94,8 +95,7 @@ public sealed class GameWorld
                 continue;
             }
 
-            AnimationRig.SampleWalk(player.WalkPhaseSeconds, player.IsWalking, pitches);
-            AnimationRig.GetWorldPose(player.State.Position, player.YawCentidegrees, pitches, destination);
+            player.GetAnimationPose(destination);
             return true;
         }
         return false;
@@ -325,11 +325,20 @@ public sealed class GameWorld
             {
                 player.IsJumping = false;
             }
+        }
+
+        // All targets have this tick's aim before any shot is resolved.
+        foreach ((WorldAdmission admission, WorldPlayer player) in _players)
+        {
+            if (admission.IsDeparted || admission.Session.IsDisconnected)
+            {
+                continue;
+            }
             if (admission.Movement.TryTakeAction(out CameraRay? ray))
             {
                 if (ray.HasValue)
                 {
-                    SendRaycastResult(admission.Session, player.Body, ray.Value);
+                    SendRaycastResult(admission.Session, player, ray.Value);
                     BroadcastShot(admission, player.State.PlayerId);
                 }
                 else if (!player.IsJumping && _gravityMetersPerSecondSquared > 0 && _physics.HasGroundSupport(player.Body))
@@ -380,19 +389,77 @@ public sealed class GameWorld
         player.YawCentidegrees = checked((short)MathF.Round(MathF.Atan2(travel.X, travel.Z) * CENTIDEGREES_PER_RADIAN));
     }
 
-    private void SendRaycastResult(ClientSession session, BodyHandle player, CameraRay ray)
+    private void SendRaycastResult(ClientSession session, WorldPlayer shooter, CameraRay ray)
     {
-        var (target, distance, point) = _physics!.CastCameraRay(player, ray);
-        string result = "Raycast miss";
-        if (target.HasValue)
+        Vector3 origin = shooter.State.Position + ray.Offset;
+        float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction);
+        float closest = terrainDistance ?? float.PositiveInfinity;
+        long? targetId = null;
+        int hitBone = 0;
+        Span<AnimationBonePose> bones = stackalloc AnimationBonePose[AnimationRig.BONE_COUNT];
+        foreach ((WorldAdmission admission, WorldPlayer candidate) in _players)
         {
-            var hit = target.Value;
-            string name = hit.Mobility == BepuPhysics.Collidables.CollidableMobility.Static
-                ? "terrain"
-                : $"player {_players.Values.First(other => other.Body == hit.BodyHandle).State.PlayerId}";
-            result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {distance:F2} m");
+            if (candidate == shooter || admission.IsDeparted || admission.Session.IsDisconnected)
+            {
+                continue;
+            }
+
+            Vector3 feet = candidate.State.Position;
+            float projection = Vector3.Dot(feet - origin, ray.Direction);
+            float alongSegment = Math.Clamp(projection, 0f, Math.Min(closest, PlayerPhysicsSimulation.RAY_RANGE_METERS));
+            if (Vector3.DistanceSquared(feet, origin + ray.Direction * alongSegment) > HitboxReachSquared)
+            {
+                continue;
+            }
+
+            candidate.GetAnimationPose(bones);
+            // Root is a transform only. Every other bone contributes its own oriented box.
+            for (int index = 1; index < bones.Length; index++)
+            {
+                AnimationBonePose bone = bones[index];
+                var box = new Box(bone.BoxSize.X, bone.BoxSize.Y, bone.BoxSize.Z);
+                var pose = new RigidPose(bone.BoxCenter, bone.Rotation);
+                if (box.RayTest(pose, origin, ray.Direction, out float distance, out _) &&
+                    distance <= PlayerPhysicsSimulation.RAY_RANGE_METERS && distance < closest)
+                {
+                    closest = distance;
+                    targetId = candidate.State.PlayerId;
+                    hitBone = index;
+                }
+            }
+        }
+
+        string result = "Raycast miss";
+        if (float.IsFinite(closest))
+        {
+            Vector3 point = origin + ray.Direction * closest;
+            string name = targetId.HasValue ? $"player {targetId}" : "terrain";
+            result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {closest:F2} m");
+            if (targetId.HasValue)
+            {
+                string bone = AnimationRig.Bones[hitBone].Name;
+                string zone = bone == "Head" ? "Head" : "Body";
+                result += $" [{zone}]";
+                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={targetId} zone={zone} bone={bone}");
+            }
         }
         session.Send(ActionCodec.EncodeResult(result));
+    }
+
+    private static float CalculateHitboxReachSquared()
+    {
+        // Joint-chain lengths plus the furthest box corner bound every possible pose about the feet.
+        Span<float> jointReach = stackalloc float[AnimationRig.BONE_COUNT];
+        float radius = 0f;
+        for (int index = 0; index < jointReach.Length; index++)
+        {
+            AnimationBoneDefinition bone = AnimationRig.Bones[index];
+            float parentReach = bone.ParentIndex < 0 ? 0f : jointReach[bone.ParentIndex];
+            jointReach[index] = parentReach + bone.LocalPosition.Length();
+            float boxReach = jointReach[index] + bone.BoxOffset.Length() + bone.BoxSize.Length() * 0.5f;
+            radius = Math.Max(radius, boxReach);
+        }
+        return radius * radius;
     }
 
     private void BroadcastShot(WorldAdmission shooter, long playerId)
@@ -423,6 +490,11 @@ public sealed class GameWorld
 
     private sealed class WorldPlayer(BodyHandle body, PlayerState state)
     {
+        private const int FULL_TURN_CENTIDEGREES = 36_000;
+        private const int HALF_TURN_CENTIDEGREES = FULL_TURN_CENTIDEGREES / 2;
+        private const int BACKWARD_THRESHOLD_CENTIDEGREES = 9_000;
+        private const int MAX_HIP_TWIST_CENTIDEGREES = 7_500;
+
         internal bool IsJumping { get; set; }
         internal bool HasMovementIntent { get; set; }
         internal bool IsWalking { get; set; }
@@ -431,5 +503,29 @@ public sealed class GameWorld
         internal AimAngles? Aim { get; set; }
         internal BodyHandle Body { get; } = body;
         internal PlayerState State { get; set; } = state;
+
+        internal void GetAnimationPose(Span<AnimationBonePose> destination)
+        {
+            short hipYaw = YawCentidegrees;
+            double phase = WalkPhaseSeconds;
+            if (Aim is AimAngles aim)
+            {
+                // Match the Unity box rig's hip twist, backward stride and independent torso aim.
+                int relativeYaw = WrapYaw(YawCentidegrees - aim.YawCentidegrees);
+                if (Math.Abs(relativeYaw) > BACKWARD_THRESHOLD_CENTIDEGREES)
+                {
+                    relativeYaw = WrapYaw(relativeYaw + HALF_TURN_CENTIDEGREES);
+                    phase = -phase;
+                }
+                int twist = IsWalking ? Math.Clamp(relativeYaw, -MAX_HIP_TWIST_CENTIDEGREES, MAX_HIP_TWIST_CENTIDEGREES) : 0;
+                hipYaw = (short)WrapYaw(aim.YawCentidegrees + twist);
+            }
+            Span<short> pitches = stackalloc short[AnimationRig.BONE_COUNT];
+            AnimationRig.SampleWalk(phase, IsWalking, pitches);
+            AnimationRig.GetWorldPose(State.Position, hipYaw, pitches, destination, Aim);
+        }
+
+        private static int WrapYaw(int yaw) =>
+            (yaw + FULL_TURN_CENTIDEGREES + HALF_TURN_CENTIDEGREES) % FULL_TURN_CENTIDEGREES - HALF_TURN_CENTIDEGREES;
     }
 }

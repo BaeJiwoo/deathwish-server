@@ -528,13 +528,64 @@ namespace DeathWish.Client.Editor
             AssertBarrel(marker, view);
             Require(Vector3.Distance(muzzle.position, clickPosition) > POSITION_TOLERANCE_METERS,
                 "The player must have moved before the raycast response.");
-            object feedback = GetField<object>(client, "_feedback");
-            feedback.GetType().GetMethod("Show").Invoke(feedback,
-                new object[] { shot, "Raycast miss", Time.unscaledTime });
+            VerifyHitFeedback(client, shot);
             LineRenderer trail = client.transform.Find("BulletTrail").GetComponent<LineRenderer>();
             Require(Vector3.Distance(trail.GetPosition(0), clickPosition) < POSITION_TOLERANCE_METERS,
                 "The shot trail must start at the click-time muzzle, even after the shooter moves.");
             Debug.Log($"PASS local fire: immediate recoil, a second click during recovery, return to aim, and captured muzzle. Sample kick {firstKick:F2}°.");
+        }
+
+        private static void VerifyHitFeedback(SyncTestClient client, object shot)
+        {
+            GameObject hud = GetField<GameObject>(client, "_aimHud");
+            hud.SetActive(true);
+            Transform marker = hud.transform.Find("HitMarker");
+            Require(marker != null && !marker.gameObject.activeSelf, "Firing alone must leave the hit marker hidden.");
+            object sent = GetField<object>(client, "_sentShots");
+            MethodInfo enqueue = sent.GetType().GetMethod("Enqueue");
+            void Receive(string report)
+            {
+                enqueue.Invoke(sent, new[] { shot });
+                Invoke(client, "ApplyShotResult", report);
+            }
+
+            const string PLAYER = "Raycast hit player 8 at (0.00, 1.20, 3.00), 3.00 m";
+            Invoke(client, "ApplyShotResult", PLAYER + " [Head]");
+            Receive("Raycast miss");
+            Receive("Raycast hit terrain at (0.00, 0.00, 3.00), 3.00 m");
+            Require(!marker.gameObject.activeSelf, "Unpaired results, terrain and misses must leave the marker hidden.");
+            Receive(PLAYER + " [Body]");
+            Image[] strokes = marker.GetComponentsInChildren<Image>();
+            Require(marker.gameObject.activeInHierarchy && strokes.Length == 4 && strokes.All(s => s.color == Color.white),
+                "A confirmed body hit must display four white strokes.");
+            Receive(PLAYER + " [Head]");
+            Require(strokes.All(s => s.color.r > 0.9f && s.color.g < 0.5f && s.color.b < 0.5f),
+                "A head hit immediately after a body hit must switch the marker to red.");
+
+            object feedback = GetField<object>(client, "_hitFeedback");
+            AudioClip Clip(string field) => (AudioClip)feedback.GetType().GetField(field, PRIVATE_INSTANCE).GetValue(feedback);
+            float bodyHz = EstimatePitch(Clip("_bodyTick"));
+            Require(bodyHz > 0f && EstimatePitch(Clip("_headTick")) > bodyHz,
+                "The generated head tick must be audibly higher than the body tick.");
+            feedback.GetType().GetMethod("Update").Invoke(feedback, new object[] { Time.unscaledTime + 1f });
+            Require(!marker.gameObject.activeSelf, "The confirmed hit marker must expire.");
+            hud.SetActive(false);
+            Debug.Log("PASS confirmed hit feedback: body/head colors, distinct tick pitches, marker expiry, terrain and miss.");
+        }
+
+        private static float EstimatePitch(AudioClip clip)
+        {
+            var samples = new float[clip.samples];
+            Require(clip.GetData(samples, 0), "The generated tick must have readable PCM samples.");
+            int risingCrossings = 0;
+            for (int i = 1; i < samples.Length; i++)
+            {
+                if (samples[i - 1] < 0f && samples[i] >= 0f)
+                {
+                    risingCrossings++;
+                }
+            }
+            return risingCrossings / clip.length;
         }
 
         private static void VerifyLateRemoteShots(SyncTestClient client, Transform remote)

@@ -75,7 +75,7 @@ internal sealed class PlayerPhysicsSimulation : IDisposable
         foreach (Vector3 offset in SupportOffsets)
         {
             Vector3 start = foot + offset + Vector3.UnitY * GROUND_PROBE_START_METERS;
-            var query = new ClosestHit(player, groundOnly: true);
+            var query = new ClosestTerrainHit(groundOnly: true);
             _simulation.RayCast(start, -Vector3.UnitY, GROUND_PROBE_START_METERS + GROUND_TOLERANCE_METERS, ref query);
             if (query.Hit.HasValue)
             {
@@ -94,22 +94,20 @@ internal sealed class PlayerPhysicsSimulation : IDisposable
         body.ApplyLinearImpulse(Vector3.UnitY * (deltaSpeed / body.LocalInertia.InverseMass));
     }
 
-    internal (CollidableReference? Target, float Distance, Vector3 Point) CastCameraRay(
-        BodyHandle player, DeathWish.Protocol.CameraRay ray)
+    internal float? CastTerrainRay(Vector3 origin, Vector3 direction)
     {
-        Vector3 origin = GetMotion(player).FootPositionMeters + ray.Offset;
-        var query = new ClosestHit(player, groundOnly: false);
-        _simulation.RayCast(origin, ray.Direction, RAY_RANGE_METERS, ref query);
-        return (query.Hit, query.Distance, origin + ray.Direction * query.Distance);
+        var query = new ClosestTerrainHit(groundOnly: false);
+        _simulation.RayCast(origin, direction, RAY_RANGE_METERS, ref query);
+        return query.Hit.HasValue ? query.Distance : null;
     }
 
-    private struct ClosestHit(BodyHandle player, bool groundOnly) : IRayHitHandler
+    private struct ClosestTerrainHit(bool groundOnly) : IRayHitHandler
     {
         internal CollidableReference? Hit;
         internal float Distance;
 
         public bool AllowTest(CollidableReference collidable) =>
-            collidable.Mobility == CollidableMobility.Static || (!groundOnly && collidable.BodyHandle != player);
+            collidable.Mobility == CollidableMobility.Static;
 
         public bool AllowTest(CollidableReference collidable, int childIndex) => AllowTest(collidable);
 

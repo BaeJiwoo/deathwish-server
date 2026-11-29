@@ -35,6 +35,7 @@ internal static class SnapshotTests
         Reject(() => SnapshotCodec.Encode(new WorldSnapshot(1, 1, new[] { new SnapshotPlayer(1, 0, 0, 0), new SnapshotPlayer(1, 0, 0, 0) })));
         Require(SnapshotCodec.Decode(SnapshotCodec.Encode(new WorldSnapshot(1, 1, Array.Empty<SnapshotPlayer>()))[3..]).Players.Count == 0, "Empty snapshot");
         VerifyWorld();
+        VerifyHitRegions();
         await VerifyCoalescingAsync();
         Console.WriteLine("PASS snapshots: wire, framing, capacity, membership, room isolation, movement, cadence and bounded coalescing");
     }
@@ -111,6 +112,90 @@ internal static class SnapshotTests
         Require(SnapshotCodec.Decode(localSnapshot[PacketCodec.HEADER_SIZE..]).Players.Single(p => p.PlayerId == localId).Y > 0,
             "Observer receives jump through the normal snapshot");
         Console.WriteLine("PASS two-player camera hit, self exclusion, private result and shared jump snapshot");
+    }
+
+    private static void VerifyHitRegions()
+    {
+        const float TICK_SECONDS = 1f / 30;
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, roomCount: 1);
+        GameWorld world = rooms.GetWorlds().Single();
+        var channels = Enumerable.Range(0, 3)
+            .Select(_ => new EmbeddedChannel(new GameChannelHandler(sessions, rooms))).ToArray();
+        try
+        {
+            foreach (EmbeddedChannel channel in channels)
+            {
+                channel.WriteInbound(Unpooled.WrappedBuffer(PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(world.RoomId))));
+            }
+            world.Tick(TICK_SECONDS);
+            var admissions = channels.Select(channel =>
+            {
+                Read(channel);
+                return PacketCodec.DecodeJoinAck(Read(channel)[PacketCodec.HEADER_SIZE..]);
+            }).ToArray();
+            Vector3 Foot(int index) => new(admissions[index].X, admissions[index].Y, admissions[index].Z);
+
+            string Fire(Vector3 origin, Vector3 direction)
+            {
+                var ray = new CameraRay(origin - Foot(0), Vector3.Normalize(direction));
+                channels[0].WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(ray)));
+                world.Tick(TICK_SECONDS);
+                byte[] frame = Read(channels[0]);
+                while (frame[2] == (byte)MessageType.WorldSnapshot)
+                {
+                    frame = Read(channels[0]);
+                }
+                Require(frame[2] == (byte)MessageType.RaycastResult, "Expected a shot result for the shooter");
+                return PacketCodec.DecodeEcho(frame[PacketCodec.HEADER_SIZE..]);
+            }
+
+            void ExpectHit(string result, long playerId, string region)
+            {
+                Require(result.StartsWith($"Raycast hit player {playerId} at ", StringComparison.Ordinal) &&
+                    result.EndsWith($"[{region}]", StringComparison.Ordinal), $"Expected player {playerId} [{region}], received {result}");
+            }
+
+            Vector3 target = Foot(1);
+            Vector3 head = target + Vector3.UnitY * 1.64f;
+            Vector3 throughShooter = Vector3.Normalize(target - Foot(0));
+            ExpectHit(Fire(head - throughShooter * 4, throughShooter), admissions[1].PlayerId, "Head");
+            ExpectHit(Fire(target + new Vector3(0, 1.2f, -0.8f), Vector3.UnitZ), admissions[1].PlayerId, "Body");
+            ExpectHit(Fire(target + new Vector3(0.108f, 0.6f, -0.8f), Vector3.UnitZ), admissions[1].PlayerId, "Body");
+
+            // An upward ray starts inside the movement hull, next to the head.
+            Require(Fire(head + new Vector3(0.25f, 0, 0), Vector3.UnitY) == "Raycast miss",
+                "The movement hull next to the head cannot confirm a player hit");
+
+            // From either side, two heads on the same line must resolve in distance order.
+            Vector3 alongTargets = Vector3.Normalize(Foot(2) - target);
+            ExpectHit(Fire(head - alongTargets, alongTargets), admissions[1].PlayerId, "Head");
+            ExpectHit(Fire(Foot(2) + Vector3.UnitY * 1.64f + alongTargets, -alongTargets), admissions[2].PlayerId, "Head");
+
+            // The PhysicsLab torus is in front of the same head when viewed through its left rim.
+            Vector3 rim = new(-3.6f, head.Y, 0);
+            Vector3 blockedOrigin = head + 2 * (rim - head);
+            Require(Fire(blockedOrigin, head - blockedOrigin).StartsWith("Raycast hit terrain at ", StringComparison.Ordinal),
+                "A nearer map surface occludes the target head");
+
+            channels[1].WriteInbound(Unpooled.WrappedBuffer(
+                PacketCodec.EncodeAimedMoveInput(new MoveInput(0, 0, 0), new AimAngles(0, 4_500))));
+            world.Tick(TICK_SECONDS);
+            // Pitching the upper body 45 degrees moves the head about half a meter ahead of the feet.
+            Vector3 abovePitchedHead = target + new Vector3(0, 2f, 0.51f);
+            ExpectHit(Fire(abovePitchedHead, -Vector3.UnitY), admissions[1].PlayerId, "Head");
+            Require(Fire(head - Vector3.UnitY * 0.1f, Vector3.UnitY) == "Raycast miss",
+                "The old standing head position clears when the player aims down");
+            Console.WriteLine("PASS head/body shot results, pitched aim, leg hits, hull gaps, nearest player and terrain occlusion");
+        }
+        finally
+        {
+            foreach (EmbeddedChannel channel in channels)
+            {
+                channel.FinishAndReleaseAll();
+            }
+            world.Shutdown();
+        }
     }
 
     private static async Task VerifyCoalescingAsync()
