@@ -1,5 +1,11 @@
 # DeathWish
 
+## 개발 로드맵
+
+[로드맵 보기](docs/Roadmap.md) · [체크 가능한 시각적 로드맵](docs/DeathWish-Roadmap.html)
+
+로드맵 문서는 GitHub에서도 바로 읽을 수 있습니다. 체크 가능한 HTML은 파일을 내려받아 브라우저에서 열면 작업 체크에 따라 단계별 진행률이 바뀌고, 현재 로드맵을 PNG로 저장할 수 있습니다. GitHub의 파일 보기 화면에서는 HTML이 실행되지 않습니다.
+
 ## 개발 도구
 
 | 기능 | 어디서 시작하나 | 기능을 수정할 때 보는 문서 |
@@ -100,3 +106,4 @@ Unity에서는 `SyncTestScene`을 열고 **Play**를 누른 뒤 다음 값으로
 두 클라이언트가 접속하면 Unity에 **Players: 2**가 표시됩니다. MockClient 창에서 WASD로 움직이면 Unity에서 상대 캐릭터의 움직임을 볼 수 있습니다. PhysicsLab은 가장 높은 번호의 방이므로 방 개수를 바꿨다면 양쪽에서 해당 번호로 입장하세요.
 
 추가 실행 방법과 문제 해결은 [서버 테스트 가이드](docs/Testing.md)와 [Unity 연동 가이드](integrations/Unity/README.md)를 참고하세요. Unity에서 `Char: 65279` 오류가 발생하면 에디터를 닫고 `integrations/Unity/Install.ps1`을 다시 실행하세요.
+
