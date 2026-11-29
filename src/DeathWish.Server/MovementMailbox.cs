@@ -7,6 +7,9 @@ internal sealed class MovementMailbox
 {
     internal const int INPUT_TIMEOUT_MS = 250;
     private const float CENTIDEGREES_PER_RADIAN = 18_000f / MathF.PI;
+    private bool _barriersSubscribed;
+    private short? _requestedBarrierYaw;
+    private long _barrierTimestamp;
 
     private readonly object _sync = new();
     private readonly TimeProvider _timeProvider;
@@ -104,6 +107,48 @@ internal sealed class MovementMailbox
         }
     }
 
+    internal bool BarriersSubscribed
+    {
+        get { lock (_sync) { return _barriersSubscribed; } }
+    }
+
+    internal void SubscribeBarriers()
+    {
+        lock (_sync)
+        {
+            _barriersSubscribed = !_isClosed;
+        }
+    }
+
+    internal void RequestBarrier(short yawCentidegrees)
+    {
+        lock (_sync)
+        {
+            long now = _timeProvider.GetTimestamp();
+            if (_isClosed || !_barriersSubscribed || (_requestedBarrierYaw.HasValue && IsBarrierRequestFresh(now)))
+            {
+                return;
+            }
+            _requestedBarrierYaw = yawCentidegrees;
+            _barrierTimestamp = now;
+        }
+    }
+
+    /// <summary>The world loop consumes at most one press. Later movement cannot replace its captured yaw.</summary>
+    internal bool TryTakeBarrierRequest(out short yawCentidegrees)
+    {
+        lock (_sync)
+        {
+            yawCentidegrees = _requestedBarrierYaw.GetValueOrDefault();
+            bool hasPress = _requestedBarrierYaw.HasValue && IsBarrierRequestFresh(_timeProvider.GetTimestamp());
+            _requestedBarrierYaw = null;
+            return hasPress;
+        }
+    }
+
+    private bool IsBarrierRequestFresh(long now) =>
+        _timeProvider.GetElapsedTime(_barrierTimestamp, now) < TimeSpan.FromMilliseconds(INPUT_TIMEOUT_MS);
+
     internal bool TryTakeAction(out CameraRay? ray)
     {
         lock (_sync)
@@ -118,6 +163,7 @@ internal sealed class MovementMailbox
         lock (_sync)
         {
             int rejectedShots = 0;
+            _requestedBarrierYaw = null;
             while (_actions.TryDequeue(out CameraRay? action))
             {
                 if (action.HasValue)
@@ -137,6 +183,8 @@ internal sealed class MovementMailbox
         lock (_sync)
         {
             _isClosed = true;
+            _barriersSubscribed = false;
+            _requestedBarrierYaw = null;
             _actions.Clear();
             _hasInput = false;
             _latest = default;

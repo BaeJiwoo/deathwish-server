@@ -66,6 +66,7 @@ foreach ($legacy in @($legacyMap, "$legacyMap.meta")) {
 foreach ($file in @('SyncTestWorld.shader', 'SyncTestWorld.shader.meta', 'PanoramaSky.shader', 'PanoramaSky.shader.meta', 'PrototypePost.shader', 'PrototypePost.shader.meta',
     'SkyPanorama.jpg', 'SkyPanorama.jpg.meta', 'PrototypeWall.png', 'PrototypeWall.png.meta',
     'PrototypeFloor.png', 'PrototypeFloor.png.meta', 'PrototypeSlope.png', 'PrototypeSlope.png.meta', 'ShotFeedback.shader', 'ShotFeedback.shader.meta',
+    'BarrierField.shader', 'BarrierField.shader.meta',
     'ShooterAimPose.json', 'ShooterAimPose.json.meta', 'CharacterMatte.mat', 'CharacterMatte.mat.meta',
     'HeldRifle.prefab', 'HeldRifle.prefab.meta', 'HeldRifleArt.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Resources/$file") -Destination (Join-Path $destination 'Resources') -Force
@@ -81,6 +82,7 @@ foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'PrototypeP
     'CrosshairHitFeedback.cs', 'CrosshairHitFeedback.cs.meta',
     'CombatAudio.cs', 'CombatAudio.cs.meta', 'DamageScreenFeedback.cs', 'DamageScreenFeedback.cs.meta',
     'DamageVignetteGraphic.cs', 'DamageVignetteGraphic.cs.meta',
+    'SyncTestClient.Barriers.cs', 'SyncTestClient.Barriers.cs.meta', 'BarrierWorldView.cs', 'BarrierWorldView.cs.meta',
     'ServerAnimationView.cs', 'ServerAnimationView.cs.meta', 'ShooterAimView.cs', 'ShooterAimView.cs.meta',
     'ClipGaitAnimator.cs', 'ClipGaitAnimator.cs.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $destination -Force

@@ -99,6 +99,8 @@ for ($attempt = 0; $attempt -lt 2; $attempt++) {
         'Resources/CharacterMatte.mat', 'Resources/CharacterMatte.mat.meta',
         'Resources/HeldRifle.prefab', 'Resources/HeldRifle.prefab.meta', 'Resources/HeldRifleArt.meta',
         'Resources/ShotFeedback.shader', 'Resources/ShotFeedback.shader.meta',
+        'Resources/BarrierField.shader', 'Resources/BarrierField.shader.meta',
+        'SyncTestClient.Barriers.cs', 'SyncTestClient.Barriers.cs.meta', 'BarrierWorldView.cs', 'BarrierWorldView.cs.meta',
         'Resources/SyncTestWorld.shader', 'Resources/SyncTestWorld.shader.meta',
         'Resources/PanoramaSky.shader', 'Resources/PanoramaSky.shader.meta', 'Resources/PrototypePost.shader', 'Resources/PrototypePost.shader.meta',
         'Resources/SkyPanorama.jpg', 'Resources/SkyPanorama.jpg.meta',

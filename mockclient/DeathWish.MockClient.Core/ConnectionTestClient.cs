@@ -26,6 +26,22 @@ public sealed class ConnectionTestClient : IDisposable
     private JoinRoomRequest? _requestedJoin;
     private SnapshotMode _snapshotMode;
     private bool _isSendingInput;
+    private bool _acceptsBarrierRoster;
+    private IReadOnlyList<BarrierState> _latestBarriers = Array.Empty<BarrierState>();
+
+    /// <summary>Returns the immutable latest room barrier roster. Safe to read from the Unity main thread.</summary>
+    public IReadOnlyList<BarrierState> LatestBarriers
+    {
+        get { lock (_sync) { return _latestBarriers; } }
+    }
+
+    /// <summary>Subscribes after admission to the initial barrier roster and subsequent replacements.</summary>
+    public Task SubscribeBarriersAsync(CancellationToken cancellationToken) =>
+        SendInputAsync(BarrierCodec.EncodeSubscribe(), cancellationToken, subscribeBarriers: true);
+
+    /// <summary>Sends one press with its horizontal view yaw. Await the subscription and earlier sends first.</summary>
+    public Task SendSummonBarrierAsync(short yawCentidegrees, CancellationToken cancellationToken) =>
+        SendInputAsync(BarrierCodec.EncodeSummon(yawCentidegrees), cancellationToken);
     private const int MAX_RAYCAST_RESULTS = 64;
     private readonly Queue<string> _raycastResults = new Queue<string>();
     private const int MAX_PENDING_SHOT_EVENTS = 4096;
@@ -241,7 +257,7 @@ public sealed class ConnectionTestClient : IDisposable
     public Task SendRayAsync(CameraRay ray, CancellationToken cancellationToken) =>
         SendInputAsync(ActionCodec.EncodeRay(ray), cancellationToken);
 
-    private async Task SendInputAsync(byte[] frame, CancellationToken cancellationToken)
+    private async Task SendInputAsync(byte[] frame, CancellationToken cancellationToken, bool subscribeBarriers = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
@@ -259,6 +275,8 @@ public sealed class ConnectionTestClient : IDisposable
                 throw new InvalidOperationException("A send or request is already pending.");
             }
             _isSendingInput = true;
+            // A roster may arrive before the asynchronous write continuation resumes.
+            _acceptsBarrierRoster |= subscribeBarriers;
         }
 
         using (cancellationToken.Register(() => Close(new OperationCanceledException(cancellationToken))))
@@ -350,6 +368,15 @@ public sealed class ConnectionTestClient : IDisposable
                 {
                     lock (_sync)
                     {
+                        if (type == MessageType.BarrierRoster)
+                        {
+                            if (!_acceptsBarrierRoster || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            {
+                                throw new InvalidDataException("Unexpected barrier roster before subscription.");
+                            }
+                            _latestBarriers = BarrierCodec.DecodeRoster(payload);
+                            return;
+                        }
                         if (type == MessageType.DamageTaken)
                         {
                             if (_snapshotMode != SnapshotMode.CombatFeedback || _admission.Task.Status != TaskStatus.RanToCompletion)
@@ -498,6 +525,7 @@ public sealed class ConnectionTestClient : IDisposable
         {
             if (_closed) return;
             _closed = true;
+            _latestBarriers = Array.Empty<BarrierState>();
             _disconnectError = error;
             _shots.Clear();
             _damageEvents.Clear();

@@ -9,6 +9,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../integrations/Unity/SyncTestClient.cs" />
+    <Compile Include="../../integrations/Unity/SyncTestClient.Barriers.cs" />
+    <Compile Include="../../integrations/Unity/BarrierWorldView.cs" />
     <Compile Include="../../integrations/Unity/RaycastFeedback.cs" />
     <Compile Include="../../integrations/Unity/PrototypePostProcess.cs" />
     <Compile Include="../../integrations/Unity/CrosshairHitFeedback.cs" />

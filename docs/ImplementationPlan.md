@@ -298,3 +298,6 @@ Implemented for review. The world handles directional dashes, crouching with sta
 ## Combat audio and incoming damage feedback
 
 Implemented for review. Unity plays gunfire and footsteps and uses snapshot health to drive a vascular vignette. Players who opt into mode 7 receive a private bearing for a confirmed incoming hit. The wire details are in the [protocol](Protocol.md#shot-feedback).
+## Five-second barrier
+
+Implemented for review on the dedicated feature branch. The authoritative room validates the placement request, simulates the temporary wall, includes it in current and rewound shot queries, and distributes the roster to subscribed clients. Unity uses Q to summon and V to switch shoulders. See the [wire specification](Protocol.md#summoned-barriers).

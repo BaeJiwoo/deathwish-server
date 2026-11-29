@@ -1,0 +1,190 @@
+using System.Numerics;
+using BepuPhysics;
+using DeathWish.Protocol;
+using DeathWish.Server.Physics;
+
+namespace DeathWish.Server;
+
+public sealed partial class GameWorld
+{
+    private readonly Dictionary<WorldAdmission, Barrier> _barriers = new();
+    private readonly List<Barrier> _endedBarriers = new();
+
+    // Run before shots and movement so every participant observes the same cast/expiry order within a tick.
+    private void TickBarriers()
+    {
+        long now = SimulationTimeMicroseconds;
+        for (int index = _endedBarriers.Count - 1; index >= 0; index--)
+        {
+            if (_endedBarriers[index].EndedAtMicroseconds <= now - ShotPoseHistory.MAX_REWIND_MICROSECONDS)
+            {
+                _endedBarriers.RemoveAt(index);
+            }
+        }
+
+        bool changed = false;
+        foreach ((WorldAdmission owner, Barrier barrier) in _barriers)
+        {
+            if (now < barrier.EndedAtMicroseconds && !owner.IsDeparted && !owner.Session.IsDisconnected)
+            {
+                continue;
+            }
+            _physics!.RemoveBarrier(barrier.Handle);
+            _barriers.Remove(owner);
+            long ended = Math.Min(now, barrier.EndedAtMicroseconds);
+            if (ended > now - ShotPoseHistory.MAX_REWIND_MICROSECONDS)
+            {
+                _endedBarriers.Add(barrier with { EndedAtMicroseconds = ended });
+            }
+            changed = true;
+        }
+
+        bool hasNewSubscriber = false;
+        foreach ((WorldAdmission admission, WorldPlayer player) in _players)
+        {
+            if (admission.IsDeparted || admission.Session.IsDisconnected ||
+                (!player.HasReceivedBarrierRoster && !admission.Movement.BarriersSubscribed))
+            {
+                continue;
+            }
+            hasNewSubscriber |= !player.HasReceivedBarrierRoster;
+            if (admission.Movement.TryTakeBarrierRequest(out short yaw) && player.State.IsAlive && !_barriers.ContainsKey(admission))
+            {
+                changed |= TrySummonBarrier(admission, player, yaw, now);
+            }
+        }
+        if (changed || hasNewSubscriber)
+        {
+            SendBarrierRoster(changed);
+        }
+    }
+
+    private bool TrySummonBarrier(WorldAdmission owner, WorldPlayer player, short yaw, long now)
+    {
+        var orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw / CENTIDEGREES_PER_RADIAN);
+        Vector3 forward = Vector3.Transform(Vector3.UnitZ, orientation);
+        Vector3 center = player.State.Position + forward * BarrierState.PLACEMENT_DISTANCE_METERS +
+            Vector3.UnitY * (BarrierState.HEIGHT_METERS / 2);
+        var pose = new RigidPose(center, orientation);
+        if (!_physics!.TryAddBarrier(player.Body, pose, forward, out StaticHandle handle))
+        {
+            return false;
+        }
+        long expires = checked(now + BarrierState.LIFETIME_MICROSECONDS);
+        var state = new BarrierState(player.State.PlayerId, center.X, center.Y, center.Z, yaw, expires);
+        _barriers.Add(owner, new Barrier(state, pose, handle, now, expires));
+        return true;
+    }
+
+    private void SendBarrierRoster(bool hasChanges)
+    {
+        byte[]? frame = null;
+        foreach ((WorldAdmission admission, WorldPlayer player) in _players)
+        {
+            if (admission.IsDeparted || admission.Session.IsDisconnected || !admission.Movement.BarriersSubscribed ||
+                (!hasChanges && player.HasReceivedBarrierRoster))
+            {
+                continue;
+            }
+            frame ??= BarrierCodec.EncodeRoster(_barriers.Values.Select(barrier => barrier.State).OrderBy(state => state.OwnerId).ToArray());
+            admission.Session.Send(frame);
+            player.HasReceivedBarrierRoster = true;
+        }
+    }
+
+    private bool IsSpawnBlockedByBarrier(Vector3 feet)
+    {
+        foreach (Barrier barrier in _barriers.Values)
+        {
+            Vector3 offset = feet - barrier.Pose.Position;
+            const float HALF_HEIGHT = BarrierState.HEIGHT_METERS / 2;
+            if (offset.Y >= HALF_HEIGHT || offset.Y + PlayerPhysicsSimulation.PLAYER_HEIGHT_METERS <= -HALF_HEIGHT)
+            {
+                continue;
+            }
+            // Test both pairs of horizontal separating axes (upright player and oriented wall).
+            const float PLAYER_X = PlayerPhysicsSimulation.PLAYER_WIDTH_METERS / 2;
+            const float PLAYER_Z = PlayerPhysicsSimulation.PLAYER_DEPTH_METERS / 2;
+            const float WALL_X = BarrierState.WIDTH_METERS / 2;
+            const float WALL_Z = BarrierState.DEPTH_METERS / 2;
+            Vector3 right = Vector3.Transform(Vector3.UnitX, barrier.Pose.Orientation);
+            Vector3 forward = Vector3.Transform(Vector3.UnitZ, barrier.Pose.Orientation);
+            if (MathF.Abs(offset.X) < PLAYER_X + MathF.Abs(right.X) * WALL_X + MathF.Abs(forward.X) * WALL_Z &&
+                MathF.Abs(offset.Z) < PLAYER_Z + MathF.Abs(right.Z) * WALL_X + MathF.Abs(forward.Z) * WALL_Z &&
+                MathF.Abs(Vector3.Dot(offset, right)) < WALL_X + MathF.Abs(right.X) * PLAYER_X + MathF.Abs(right.Z) * PLAYER_Z &&
+                MathF.Abs(Vector3.Dot(offset, forward)) < WALL_Z + MathF.Abs(forward.X) * PLAYER_X + MathF.Abs(forward.Z) * PLAYER_Z)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private float CastBarrierRay(Vector3 origin, Vector3 direction, long shotTime,
+        float maxDistanceMeters = PlayerPhysicsSimulation.RAY_RANGE_METERS)
+    {
+        float closest = float.PositiveInfinity;
+        foreach (Barrier barrier in _barriers.Values)
+        {
+            closest = Math.Min(closest, barrier.RayDistance(origin, direction, shotTime));
+        }
+        foreach (Barrier barrier in _endedBarriers)
+        {
+            closest = Math.Min(closest, barrier.RayDistance(origin, direction, shotTime));
+        }
+        return closest <= maxDistanceMeters ? closest : float.PositiveInfinity;
+    }
+
+    // The third-person camera may already be beyond cover. A hit still needs a clear path from the shooter's body.
+    private bool TryBlockShoulderShot(WorldPlayer shooter, ShotPoseSample? historicalShooter, long shotTime,
+        Vector3 hitPoint, out Vector3 coverPoint)
+    {
+        coverPoint = default;
+        if (_barriers.Count == 0 && _endedBarriers.Count == 0)
+        {
+            return false;
+        }
+        ShotPoseSample sample;
+        if (historicalShooter.HasValue)
+        {
+            sample = historicalShooter.Value;
+        }
+        else
+        {
+            ShotPose current = shooter.GetShotPose();
+            sample = new ShotPoseSample(current, current, 0f);
+        }
+        Span<RigidPose> boxes = stackalloc RigidPose[AnimationRig.BONE_COUNT];
+        sample.WriteBoxes(boxes);
+        const int TORSO_BONE_INDEX = 1;
+        Vector3 origin = boxes[TORSO_BONE_INDEX].Position;
+        Vector3 path = hitPoint - origin;
+        float length = path.Length();
+        if (length <= 0)
+        {
+            return false;
+        }
+        Vector3 direction = path / length;
+        float distance = CastBarrierRay(origin, direction, shotTime, length);
+        if (distance >= length)
+        {
+            return false;
+        }
+        coverPoint = origin + direction * distance;
+        return true;
+    }
+
+    private readonly record struct Barrier(BarrierState State, RigidPose Pose, StaticHandle Handle,
+        long StartedAtMicroseconds, long EndedAtMicroseconds)
+    {
+        internal float RayDistance(Vector3 origin, Vector3 direction, long shotTime)
+        {
+            if (shotTime < StartedAtMicroseconds || shotTime >= EndedAtMicroseconds)
+            {
+                return float.PositiveInfinity;
+            }
+            return PlayerPhysicsSimulation.BarrierBox.RayTest(Pose, origin, direction, out float distance, out _)
+                ? distance : float.PositiveInfinity;
+        }
+    }
+}

@@ -15,6 +15,9 @@ public enum MessageType : byte
     MoveInput = 6,
     WorldSnapshot = 7,
     Jump = 8,
+    SubscribeBarriers = 27,
+    SummonBarrier = 28,
+    BarrierRoster = 29,
     CameraRay = 9,
     RaycastResult = 10,
     AnimatedWorldSnapshot = 17,
@@ -283,6 +286,7 @@ public static class PacketCodec
         if (type != MessageType.EchoRequest && type != MessageType.EchoResponse &&
             type != MessageType.JoinRoomRequest && type != MessageType.JoinRoomResponse && type != MessageType.JoinAck &&
             type != MessageType.MoveInput && type != MessageType.WorldSnapshot && type != MessageType.Jump &&
+            type != MessageType.SubscribeBarriers && type != MessageType.SummonBarrier && type != MessageType.BarrierRoster &&
             type != MessageType.CameraRay && type != MessageType.RenderedCameraRay && type != MessageType.RaycastResult &&
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
@@ -322,6 +326,7 @@ public sealed class PacketReader
                 int maximum = _type switch
                 {
                     MessageType.WorldSnapshot => SnapshotCodec.MAX_PAYLOAD_LENGTH,
+                    MessageType.BarrierRoster => BarrierCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.AnimatedWorldSnapshot => AnimatedSnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.GaitWorldSnapshot => GaitSnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.AimedGaitWorldSnapshot => GaitSnapshotCodec.MAX_AIMED_PAYLOAD_LENGTH,

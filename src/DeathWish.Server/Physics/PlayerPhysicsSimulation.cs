@@ -7,7 +7,7 @@ using BepuUtilities.Memory;
 namespace DeathWish.Server.Physics;
 
 /// <summary>Room-local simulation. Its owner must use it on one world thread and dispose it after the last step.</summary>
-internal sealed class PlayerPhysicsSimulation : IDisposable
+internal sealed partial class PlayerPhysicsSimulation : IDisposable
 {
     internal const float PLAYER_WIDTH_METERS = 0.65f;
     internal const float PLAYER_HEIGHT_METERS = 1.8f;
@@ -152,20 +152,20 @@ internal sealed class PlayerPhysicsSimulation : IDisposable
         body.ApplyLinearImpulse(Vector3.UnitY * (deltaSpeed / body.LocalInertia.InverseMass));
     }
 
-    internal float? CastTerrainRay(Vector3 origin, Vector3 direction)
+    internal float? CastTerrainRay(Vector3 origin, Vector3 direction, bool includeBarriers = true)
     {
-        var query = new ClosestTerrainHit(groundOnly: false);
+        var query = new ClosestTerrainHit(groundOnly: false, includeBarriers ? null : _barrierHandles);
         _simulation.RayCast(origin, direction, RAY_RANGE_METERS, ref query);
         return query.Hit.HasValue ? query.Distance : null;
     }
 
-    private struct ClosestTerrainHit(bool groundOnly) : IRayHitHandler
+    private struct ClosestTerrainHit(bool groundOnly, HashSet<StaticHandle>? excluded = null) : IRayHitHandler
     {
         internal CollidableReference? Hit;
         internal float Distance;
 
         public bool AllowTest(CollidableReference collidable) =>
-            collidable.Mobility == CollidableMobility.Static;
+            collidable.Mobility == CollidableMobility.Static && (excluded == null || !excluded.Contains(collidable.StaticHandle));
 
         public bool AllowTest(CollidableReference collidable, int childIndex) => AllowTest(collidable);
 

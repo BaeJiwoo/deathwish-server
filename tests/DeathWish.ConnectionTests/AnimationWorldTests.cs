@@ -17,6 +17,7 @@ internal static partial class AnimationWorldTests
         VerifyLocomotion();
         VerifyCrouchedTargetRewind();
         VerifyDamageBearing();
+        VerifyBarriers();
         VerifyRenderedShots();
         VerifyCombatLifecycle();
         VerifyWorldSnapshots();
