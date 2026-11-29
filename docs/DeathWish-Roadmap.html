@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101620">
+  <title>DeathWish — 개발 로드맵</title>
+  <meta name="description" content="체크리스트와 시각적 진행률이 연결된 DeathWish 5대5 팀 데스매치 개발 로드맵">
+  <style>
+    /* System fonts keep the document fully usable when opened offline. */
+    :root { color-scheme: dark; --bg:#0c1119; --panel:#151d28; --panel2:#1b2632; --line:#2b3948; --text:#e8edf0; --muted:#9bacb8; --orange:#ff974e; --teal:#70d3c0; --blue:#8aaef8; --yellow:#f3c769; --r:18px; }
+    * { box-sizing:border-box; }
+    html { scroll-behavior:smooth; }
+    body { margin:0; background:var(--bg); color:var(--text); font-family:'Segoe UI','Malgun Gothic',sans-serif; line-height:1.55; }
+    body:before { content:""; position:absolute; inset:0 0 auto; height:650px; pointer-events:none; background:radial-gradient(ellipse 60% 60% at 78% 2%,rgba(255,151,78,.10),transparent 80%),linear-gradient(90deg,transparent 49.8%,rgba(255,255,255,.018) 50%,transparent 50.2%); }
+    button,input { font:inherit; }
+    button { cursor:pointer; }
+    button:focus-visible,input:focus-visible,a:focus-visible { outline:2px solid var(--orange); outline-offset:3px; }
+    .wrap { max-width:1420px; padding:0 38px 85px; margin:auto; position:relative; }
+    .topbar { min-height:79px; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); gap:16px; }
+    .brand { display:flex; align-items:center; gap:15px; min-width:0; }
+    .mark { width:38px; height:38px; display:grid; place-items:center; color:#151719; background:var(--orange); border-radius:9px; font-weight:900; letter-spacing:-.1em; padding-right:3px; box-shadow:0 0 28px rgba(255,151,78,.14); }
+    .brand strong { font-size:14px; letter-spacing:.13em; font-weight:800; }
+    .brand small { display:block; color:var(--muted); font-size:10px; letter-spacing:.18em; font-family:'DM Mono',monospace; }
+    .topright { display:flex; align-items:center; gap:14px; }
+    .status { color:var(--muted); font-size:11px; letter-spacing:.08em; font-family:'DM Mono',monospace; white-space:nowrap; }
+    .status i { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--teal); margin-right:8px; box-shadow:0 0 10px var(--teal); }
+    .menu { display:flex; gap:7px; flex-wrap:wrap; }
+    .btn { border:1px solid #415365; color:var(--text); background:#1d2834; padding:9px 13px; border-radius:8px; font-size:12px; font-weight:700; transition:.18s; white-space:nowrap; }
+    .btn:hover { border-color:var(--orange); background:#28323b; transform:translateY(-1px); }
+    .btn.primary { background:var(--orange); color:#201a16; border-color:var(--orange); }
+    .btn.primary:hover { background:#ffae77; }
+    .btn.icon { width:36px; height:36px; padding:0; display:none; }
+    .hero { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:55px; align-items:end; padding:65px 0 50px; }
+    .eyebrow { color:var(--orange); font:500 11px 'DM Mono',monospace; letter-spacing:.21em; text-transform:uppercase; display:flex; align-items:center; gap:13px; }
+    .eyebrow:before { content:""; width:24px; height:1px; background:var(--orange); }
+    h1 { font-size:clamp(39px,5vw,70px); margin:14px 0 17px; line-height:1.16; letter-spacing:-.065em; font-weight:800; }
+    h1 em { color:var(--orange); font-style:normal; }
+    .intro { margin:0; color:var(--muted); max-width:710px; font-size:15px; word-break:keep-all; }
+    .hero-tags { display:flex; gap:8px; margin-top:25px; flex-wrap:wrap; }
+    .tag { font:500 10px 'DM Mono','Noto Sans KR',monospace; border:1px solid var(--line); padding:7px 10px; border-radius:6px; color:#b7c5cf; letter-spacing:.025em; }
+    .hero-meter { border:1px solid #344450; border-radius:16px; background:linear-gradient(145deg,#1d2a35,#151e29); min-height:210px; padding:22px; display:flex; flex-direction:column; justify-content:space-between; box-shadow:0 22px 65px rgba(0,0,0,.12); }
+    .meter-top { display:flex; justify-content:space-between; color:var(--muted); font:500 11px 'DM Mono',monospace; letter-spacing:.08em; }
+    .meter-top span:last-child { color:var(--teal); }
+    .meter-main { display:flex; align-items:flex-end; justify-content:space-between; gap:10px; }
+    .meter-number { font-size:61px; line-height:1; font-weight:800; letter-spacing:-.075em; }
+    .meter-number small { font-size:22px; color:var(--orange); letter-spacing:0; margin-left:3px; }
+    .meter-caption { color:#b9c8d1; font-size:12px; margin-top:10px; }
+    .meter-arc { width:72px; height:72px; border-radius:50%; display:grid; place-items:center; flex:none; background:conic-gradient(var(--orange) 0 var(--progress),#354451 var(--progress) 100%); }
+    .meter-arc:after { content:""; width:54px; height:54px; background:#1b2732; border-radius:50%; }
+    .section-heading { display:flex; justify-content:space-between; gap:20px; align-items:end; margin:35px 0 18px; }
+    .section-heading h2 { margin:0; font-size:22px; letter-spacing:-.04em; }
+    .section-heading p { margin:0; color:var(--muted); font-size:12px; }
+    .section-kicker { color:var(--orange); font:500 10px 'DM Mono',monospace; letter-spacing:.18em; margin-bottom:5px; }
+    .trail { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; position:relative; }
+    .trail:before { content:""; position:absolute; top:30px; left:6%; right:6%; height:2px; background:linear-gradient(90deg,var(--teal),#587b84 40%,#344552 60%); }
+    .phase { position:relative; border:1px solid #2e3d4b; border-radius:14px; background:linear-gradient(160deg,#1b2632,#141d28); padding:16px; text-align:left; min-height:222px; width:100%; display:flex; flex-direction:column; color:var(--text); transition:.18s; }
+    .phase:hover { transform:translateY(-4px); border-color:#708496; }
+    .phase.active { border-color:var(--orange); box-shadow:inset 0 1px 0 rgba(255,151,78,.26),0 14px 40px rgba(255,151,78,.08); }
+    .phase-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:25px; gap:8px; }
+    .node { width:27px; height:27px; border-radius:50%; display:grid; place-items:center; color:var(--bg); background:#6d8593; font:700 11px 'DM Mono',monospace; position:relative; z-index:1; }
+    .phase.done .node { background:var(--teal); }
+    .phase.active .node { background:var(--orange); box-shadow:0 0 0 5px rgba(255,151,78,.12); }
+    .phase-index { color:#91a4b1; font:500 10px 'DM Mono',monospace; }
+    .phase-label { font:500 10px 'DM Mono',monospace; color:var(--orange); letter-spacing:.09em; margin-bottom:5px; }
+    .phase.done .phase-label { color:var(--teal); }
+    .phase h3 { font-size:16px; line-height:1.35; margin:0; letter-spacing:-.025em; word-break:keep-all; }
+    .phase p { font-size:11px; line-height:1.5; color:#a8bac6; margin:8px 0 15px; word-break:keep-all; }
+    .phase-bottom { margin-top:auto; }
+    .bar { height:5px; border-radius:10px; background:#34424e; overflow:hidden; }
+    .bar > span { display:block; height:100%; border-radius:10px; background:var(--orange); transition:width .35s ease; }
+    .phase.done .bar > span { background:var(--teal); }
+    .phase-foot { color:#a9bcc7; margin-top:8px; display:flex; justify-content:space-between; font:500 10px 'DM Mono','Noto Sans KR',monospace; }
+    .midline { margin:29px 0 0; display:grid; grid-template-columns:1.25fr 1fr; gap:11px; }
+    .callout { border:1px solid #354552; border-radius:13px; background:#17222d; padding:20px 23px; display:flex; align-items:flex-start; gap:15px; }
+    .callout .glyph { border:1px solid #745c44; width:30px; height:30px; border-radius:8px; display:grid; place-items:center; flex:none; font:700 15px 'DM Mono',monospace; color:var(--orange); }
+    .callout.teal .glyph { border-color:#3d726c; color:var(--teal); }
+    .callout strong { display:block; font-size:13px; margin-bottom:4px; }
+    .callout p { color:var(--muted); font-size:12px; margin:0; word-break:keep-all; }
+    .workspace { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:20px; margin-top:35px; align-items:start; }
+    .tasks-panel { min-width:0; }
+    .tasks-title { margin:0 0 5px; font-size:22px; letter-spacing:-.04em; }
+    .tasks-sub { color:var(--muted); font-size:12px; margin:0 0 18px; }
+    .module { border:1px solid #2d3c4a; border-radius:13px; margin-bottom:10px; background:#141d27; overflow:hidden; scroll-margin-top:25px; }
+    .module-head { width:100%; background:none; border:0; color:var(--text); display:grid; grid-template-columns:48px 1fr auto 22px; align-items:center; gap:13px; padding:19px 20px; text-align:left; }
+    .module-head:hover { background:#1b2733; }
+    .mod-num { font:500 11px 'DM Mono',monospace; color:var(--orange); }
+    .module-head strong { font-size:15px; letter-spacing:-.02em; }
+    .mod-count { color:var(--muted); font:500 11px 'DM Mono',monospace; }
+    .chev { color:#a5b5c0; transition:transform .2s; }
+    .module.open .chev { transform:rotate(180deg); }
+    .module-content { display:none; padding:0 20px 17px; }
+    .module.open .module-content { display:block; }
+    .module-desc { color:#a6b9c4; margin:0 0 12px 61px; font-size:12px; }
+    .task { border-top:1px solid #2b3946; display:grid; grid-template-columns:25px minmax(0,1fr) auto; gap:13px; align-items:start; padding:13px 0; }
+    .task:last-child { padding-bottom:3px; }
+    .task input { appearance:none; -webkit-appearance:none; background:#101923; width:19px; height:19px; border:1.5px solid #647988; border-radius:5px; margin:2px 0 0; display:grid; place-items:center; cursor:pointer; }
+    .task input:checked { border-color:var(--teal); background:var(--teal); }
+    .task input:checked:after { content:'✓'; color:#102825; font-weight:900; font-size:14px; line-height:1; }
+    .task-text { cursor:pointer; min-width:0; }
+    .task-text strong { display:block; font-size:13px; font-weight:700; }
+    .task-text small { display:block; font-size:11px; margin-top:4px; color:#a3b4be; line-height:1.5; word-break:keep-all; }
+    .task input:checked + .task-text strong { color:#b9c9ce; }
+    .badge { margin-top:1px; border:1px solid #495b69; border-radius:4px; padding:3px 6px; color:#a6b7c1; font:500 9px 'DM Mono','Noto Sans KR',monospace; white-space:nowrap; }
+    .badge.done { border-color:#49766f; color:var(--teal); }
+    .badge.verify { border-color:#8a6f45; color:var(--yellow); }
+    .aside { position:sticky; top:18px; display:grid; gap:11px; }
+    .aside-card { border:1px solid #354654; border-radius:13px; background:linear-gradient(145deg,#1a2732,#141e29); padding:22px; }
+    .aside-kicker { color:var(--orange); font:500 10px 'DM Mono',monospace; letter-spacing:.16em; }
+    .aside h3 { margin:11px 0; font-size:20px; letter-spacing:-.04em; line-height:1.38; }
+    .aside p { color:var(--muted); font-size:12px; margin:0; word-break:keep-all; }
+    .aside-rule { height:1px; background:var(--line); margin:20px 0 14px; }
+    .aside-stat { display:flex; align-items:center; justify-content:space-between; color:#abbcc7; font-size:11px; margin:8px 0; }
+    .aside-stat b { font:500 11px 'DM Mono',monospace; color:var(--text); }
+    .aside-card.secondary { background:#131b25; }
+    .aside-card.secondary h3 { font-size:14px; margin:9px 0; }
+    .aside-card.secondary ul { padding:0 0 0 16px; margin:0; color:var(--muted); font-size:11px; line-height:1.8; }
+    footer { display:flex; justify-content:space-between; gap:20px; border-top:1px solid var(--line); margin-top:42px; padding-top:18px; color:#8296a3; font:500 10px 'DM Mono','Noto Sans KR',monospace; }
+    .toast { position:fixed; bottom:25px; left:50%; transform:translate(-50%,20px); background:#273a3d; border:1px solid #518981; border-radius:8px; padding:10px 16px; font-size:12px; opacity:0; pointer-events:none; transition:.2s; z-index:10; }
+    .toast.show { opacity:1; transform:translate(-50%,0); }
+    #importFile { display:none; }
+    @media(max-width:1100px) { .trail { grid-template-columns:repeat(5,205px); overflow-x:auto; padding-bottom:8px; } .trail:before { display:none; } .workspace { grid-template-columns:minmax(0,1fr) 260px; } .hero { gap:25px; } .topright .status { display:none; } }
+    @media(max-width:790px) { .wrap { padding:0 19px 55px; } .topbar { min-height:68px; } .menu .btn:not(.icon) { display:none; } .menu .btn.icon { display:block; } .menu.open { position:absolute; top:63px; right:0; z-index:5; display:flex; flex-direction:column; background:#1a2631; padding:12px; border:1px solid var(--line); border-radius:10px; box-shadow:0 15px 40px #0008; } .menu.open .btn:not(.icon) { display:block; } .hero { grid-template-columns:1fr; padding:43px 0 28px; gap:25px; } .hero-meter { min-height:170px; } .section-heading { align-items:start; flex-direction:column; gap:4px; } .midline,.workspace { grid-template-columns:1fr; } .aside { position:static; grid-template-columns:1fr 1fr; } }
+    @media(max-width:550px) { h1 { font-size:40px; } .brand strong { font-size:12px; } .hero-meter { padding:18px; } .meter-number { font-size:48px; } .midline { gap:9px; } .callout { padding:16px; } .aside { grid-template-columns:1fr; } .module-head { grid-template-columns:32px 1fr auto 16px; padding:15px 13px; gap:7px; } .module-head strong { font-size:13px; } .module-content { padding:0 13px 13px; } .module-desc { margin-left:39px; } .task { grid-template-columns:21px 1fr; } .task .badge { grid-column:2; justify-self:start; margin-top:-4px; } footer { flex-direction:column; gap:5px; } }
+    @media print { :root { color-scheme:light; --bg:#fff; --panel:#fff; --text:#17212b; --muted:#52616b; --line:#ccd5da; } body { background:white; color:#17212b; } body:before,.topright,.toast { display:none!important; } .wrap { max-width:none; padding:0 12mm; } .hero { padding:25px 0; } .hero-meter,.phase,.callout,.module,.aside-card { background:#fff!important; box-shadow:none!important; color:#17212b; break-inside:avoid; } .phase p,.task-text small,.module-desc,.aside p { color:#52616b; } .trail { grid-template-columns:repeat(5,1fr); } .trail:before { display:none; } .workspace { grid-template-columns:1fr; } .aside { position:static; grid-template-columns:1fr 1fr; } .module-content { display:block!important; } .phase { min-height:190px; } .task-text strong,.module-head strong,.aside h3 { color:#17212b; } .meter-arc:after { background:#fff; } .bar { background:#e0e6e8; } }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <div class="brand"><span class="mark" aria-hidden="true">DW</span><div><strong>DEATHWISH</strong><small>PROJECT / DEVELOPMENT ROADMAP</small></div></div>
+      <div class="topright"><span class="status"><i></i>LOCAL PROGRESS SAVED</span><div class="menu" id="menu"><button class="btn icon" id="menuButton" aria-label="메뉴 열기" aria-expanded="false">☰</button><button class="btn" id="printButton">문서 인쇄</button><button class="btn" id="exportDataButton">진행 상태 내보내기</button><button class="btn" id="importButton">가져오기</button><button class="btn primary" id="imageButton">로드맵 PNG ↓</button></div></div>
+    </header>
+    <section class="hero">
+      <div><div class="eyebrow">2026.11.29 / WORKING DOCUMENT</div><h1>서버에서 판정하고,<br><em>함께 플레이하는</em> 게임까지.</h1><p class="intro">DeathWish의 기술 시연에서 5대5 팀 데스매치까지. 작업을 체크하면 단계별 진행률과 로드맵이 바로 바뀝니다. 완료 여부는 구현과 검증을 함께 확인한 뒤 표시하세요.</p><div class="hero-tags"><span class="tag">SERVER AUTHORITATIVE</span><span class="tag">5 VS 5 TEAM DEATHMATCH</span><span class="tag">UNITY + .NET</span></div></div>
+      <div class="hero-meter"><div class="meter-top"><span>OVERALL PROGRESS</span><span>● TRACKING</span></div><div class="meter-main"><div><div class="meter-number"><span id="overallPercent">0</span><small>%</small></div><div class="meter-caption" id="overallCount">0 / 0 작업 완료</div></div><div class="meter-arc" id="meterArc" aria-hidden="true"></div></div></div>
+    </section>
+    <section aria-label="단계별 로드맵"><div class="section-heading"><div><div class="section-kicker">01 / MILESTONE MAP</div><h2>개발 단계</h2></div><p>카드를 누르면 해당 단계의 체크리스트로 이동합니다.</p></div><div class="trail" id="trail"></div></section>
+    <section class="midline"><div class="callout"><span class="glyph">→</span><div><strong>다음 핵심 완료 기준</strong><p>A가 B를 맞혀 HP가 0이 되고, A 팀 점수가 정확히 1점 증가하는 장면을 서버 판정과 두 클라이언트에서 확인합니다.</p></div></div><div class="callout teal"><span class="glyph">✓</span><div><strong>상태를 구분합니다</strong><p>완료는 검증된 작업, 검증 대기는 코드·자산은 있으나 실제 실행 확인이 필요한 작업입니다.</p></div></div></section>
+    <section class="workspace"><div class="tasks-panel"><div class="section-kicker">02 / EXECUTION CHECKLIST</div><h2 class="tasks-title">단계별 작업 문서</h2><p class="tasks-sub">체크 상태는 이 브라우저에 자동 저장됩니다. 다른 기기에서는 진행 상태 파일을 내보내고 가져오세요.</p><div id="modules"></div></div><aside class="aside"><div class="aside-card"><div class="aside-kicker">NEXT OBJECTIVE</div><h3 id="nextTitle">다음 작업을 계산하는 중</h3><p id="nextCriterion"></p><div class="aside-rule"></div><div class="aside-stat"><span>완료 작업</span><b id="doneStat">—</b></div><div class="aside-stat"><span>검증 대기</span><b id="verifyStat">—</b></div><div class="aside-stat"><span>5대5 경기 단계</span><b id="mvpStat">—</b></div></div><div class="aside-card secondary"><div class="aside-kicker">READ ME</div><h3>이 문서의 기준</h3><ul><li>2026.11.29 로컬 코드·개발 기록 기준</li><li>오래된 4인·8인 목표 대신 10인 경기 사용</li><li>1,000봇은 시나리오 준비, 실측 전</li><li>체크는 수동이며 Git 상태와 자동 동기화되지 않음</li></ul></div></aside></section>
+    <footer><span>DEATHWISH / DEVELOPMENT ROADMAP</span><span>체크 → 단계 진행률 → PNG 로드맵 · 브라우저 저장</span></footer>
+  </main>
+  <input id="importFile" type="file" accept="application/json,.json" aria-label="진행 상태 JSON 가져오기">
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script>
+    const phases = [
+      { id:'foundation', name:'멀티플레이 기반', short:'서버 권위의 토대', desc:'접속부터 룸별 상태 전송까지', tasks:[
+        ['tcp','TCP 패킷과 연결 수명주기','프레임 분리·합치기, 세션 종료와 재접속을 테스트한다.',1],
+        ['rooms','룸 입장과 Player ID','같은 룸에 입장한 두 클라이언트의 ID와 퇴장을 확인한다.',1],
+        ['tick','고정 틱 월드 루프','기본 30Hz 틱과 룸별 월드 갱신을 확인한다.',1],
+        ['input','입력 큐와 오래된 입력 처리','이동 최신 입력, 점프·사격 액션 순서를 검증한다.',1],
+        ['snapshot','서버 스냅숏 전송','기본 100ms 간격의 상태와 클라이언트 보간을 확인한다.',1],
+        ['protocol','공유 프로토콜과 MockClient','서버·MockClient·Unity가 같은 패킷 규칙을 사용한다.',1]
+      ]},
+      { id:'prototype', name:'서버 권위 플레이', short:'2인 기술 시연', desc:'이동·점프·사격과 맵을 실제 화면에', tasks:[
+        ['physics','Bepu 이동과 지형 충돌','서버의 위치·접지·장애물 판정을 확인한다.',1],
+        ['jump','접지 상태 점프','공중에서 재점프하지 않고 착지한다.',1],
+        ['raycast','카메라 방향 사격 판정','서버가 가장 가까운 지형 또는 플레이어 명중을 반환한다.',1],
+        ['shot','원격 발사 이벤트','같은 룸의 다른 클라이언트에 발사 사실을 전달한다.',1],
+        ['camera','어깨 시점과 조준 UI','좌우 어깨 전환·크로스헤어·카메라 거리 설정을 확인한다.',1],
+        ['effects','탄 궤적·명중 효과·Gizmo','명중과 빗나감의 피드백을 구분한다.',1],
+        ['physicslab','PhysicsLab Blender → JSON','동일한 메시를 서버 충돌과 Unity 표시에 사용한다.',1],
+        ['teamblend','팀 데스매치 맵 원본 제작','TeamDeathmatch.blend 원본을 저장한다. 실제 적용은 다음 단계다.',1],
+        ['walkverify','8방향 보행 Unity Play 확인','후진·횡이동·대각선 전환과 발 접지를 화면에서 점검한다.',0,'verify'],
+        ['mapverify','외부 JSON 맵 Unity 실행 확인','변환한 맵을 서버와 Unity가 함께 읽는지 Play 모드로 확인한다.',0,'verify']
+      ]},
+      { id:'match', name:'5대5 경기 MVP', short:'시작부터 종료까지 한 경기', desc:'팀·피해·점수·승패를 연결', tasks:[
+        ['teammap','팀 맵 적용과 동선','Blender 원본을 JSON으로 변환해 서버·Unity에 적용한다.',0],
+        ['teams','두 팀 배정과 스폰','최대 10명 입장, 팀 구분과 스폰 지점을 확인한다.',0],
+        ['hp','사격 피해와 HP','한 발의 판정으로 피해가 한 번만 적용된다.',0],
+        ['deathscore','사망과 팀 점수','HP 0 전환 시 사망 한 번, 공격 팀 득점 한 번을 기록한다.',0],
+        ['respawn','리스폰과 무적·위치 처리','사망 후 규칙에 맞게 재진입하고 상태를 동기화한다.',0],
+        ['lifecycle','경기 상태 전환','대기 → 진행 → 종료의 서버 상태와 입장 규칙을 검증한다.',0],
+        ['timer','경기 제한 시간과 승리 조건','시간 만료 또는 목표 점수 도달 시 결과를 확정한다.',0],
+        ['hud','점수판·체력·결과 화면','두 팀에서 동일한 점수와 경기 결과가 보인다.',0],
+        ['tenplayers','10인 한 경기 통합 검증','5대5 접속부터 종료까지 재현 가능한 시나리오를 통과한다.',0]
+      ]},
+      { id:'combat', name:'전투 감각과 공정성', short:'조작·명중 품질 개선', desc:'경기 MVP 이후 판정과 반응을 다듬기', tasks:[
+        ['muzzle','총구 차폐 판정','어깨 카메라만 벽 밖으로 나왔을 때 벽에 맞는다.',0],
+        ['hitbox','자세·부위별 명중 동기화','서버 상자와 Unity 보행·조준 자세를 맞춘다.',0],
+        ['dash','대시 이동','서버가 거리·충돌·쿨다운을 확정하고 클라이언트에 표시한다.',0],
+        ['prediction','이동 예측과 재조정','로컬 반응과 서버 확정 위치의 차이를 자연스럽게 수습한다.',0],
+        ['lagcomp','지연 보상 사격','발사 시점의 서버 기록으로 판정을 검증한다.',0],
+        ['feel','전투 피드백 정리','피격·사망·리스폰 연출을 두 플레이어에서 확인한다.',0]
+      ]},
+      { id:'operations', name:'부하·배포 검증', short:'실측과 운영 준비', desc:'작동 확인에서 재현 가능한 성능 자료로', tasks:[
+        ['harness','시나리오 봇과 성능 보고서','Echo RTT·스냅숏·틱·CPU를 회차별 PNG/HTML로 남긴다.',1],
+        ['ec2smoke','서울 EC2 2봇 smoke 실측','입장 8/8, 발사 결과 16/16과 지표 수집을 확인했다.',1],
+        ['cleanup','EC2 자원 정리 상태 확인','테스트 뒤 CloudFormation의 최종 삭제 상태까지 확인한다.',0,'verify'],
+        ['matchload','10인 전투 부하 실측','5대5 시나리오에서 틱 예산과 지연을 측정한다.',0],
+        ['bottleneck','틱 초과 원인 분석','물리·월드 처리·스냅숏 비용을 분리해 병목을 기록한다.',0],
+        ['large','1,000봇 탐색 실험','준비된 시나리오를 실행하고 수용 범위와 한계를 기록한다.',0],
+        ['repeat','배포·회귀 시험 반복','동일 조건의 실행 결과와 실패 복구 절차를 문서화한다.',0]
+      ]}
+    ];
+    const KEY='deathwish-roadmap-v1';
+    const defaults=Object.fromEntries(phases.flatMap(p=>p.tasks.map(t=>[t[0],Boolean(t[3])])));
+    let saved={}; try { saved=JSON.parse(localStorage.getItem(KEY)||'{}') || {}; } catch {}
+    let state={...defaults,...Object.fromEntries(Object.entries(saved).filter(([id,v])=>id in defaults && typeof v==='boolean'))};
+    const $=id=>document.getElementById(id);
+    let toastTimer;
+    function notify(message){ const el=$('toast'); el.textContent=message; el.classList.add('show'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.remove('show'),2400); }
+    function persist(){ try {localStorage.setItem(KEY,JSON.stringify(state));} catch {notify('브라우저 저장이 차단되었습니다. 진행 상태를 내보내세요.');} }
+    function counts(p){ const total=p.tasks.length, done=p.tasks.filter(t=>state[t[0]]).length; return {total,done,pct:Math.round(done/total*100)}; }
+    function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+    function renderTrail(){ const active=phases.find(p=>counts(p).done<counts(p).total)?.id; $('trail').innerHTML=phases.map((p,i)=>{const c=counts(p),done=c.done===c.total; return `<button type="button" class="phase ${done?'done':''} ${p.id===active?'active':''}" data-phase="${p.id}" aria-label="${escapeHtml(p.name)} ${c.pct}%, 작업으로 이동"><div class="phase-top"><span class="node">${done?'✓':String(i+1).padStart(2,'0')}</span><span class="phase-index">PHASE ${String(i+1).padStart(2,'0')}</span></div><div class="phase-label">${done?'COMPLETE':p.id===active?'IN FOCUS':'UPCOMING'}</div><h3>${escapeHtml(p.name)}</h3><p>${escapeHtml(p.short)}</p><div class="phase-bottom"><div class="bar"><span style="width:${c.pct}%"></span></div><div class="phase-foot"><span>${c.done} / ${c.total} TASKS</span><span>${c.pct}%</span></div></div></button>`}).join('');
+      $('trail').querySelectorAll('[data-phase]').forEach(el=>el.addEventListener('click',()=>{let id=el.dataset.phase; const target=document.getElementById('module-'+id); target.classList.add('open');target.querySelector('.module-head').setAttribute('aria-expanded','true');target.scrollIntoView({behavior:'smooth',block:'start'});}));
+    }
+    function renderModules(){ $('modules').innerHTML=phases.map((p,i)=>{const c=counts(p); return `<article class="module ${i<2?'open':''}" id="module-${p.id}"><button class="module-head" type="button" aria-expanded="${i<2}"><span class="mod-num">${String(i+1).padStart(2,'0')} /</span><strong>${escapeHtml(p.name)}</strong><span class="mod-count">${c.done} / ${c.total}</span><span class="chev">⌄</span></button><div class="module-content"><p class="module-desc">${escapeHtml(p.desc)}</p>${p.tasks.map(t=>`<div class="task"><input type="checkbox" id="task-${t[0]}" data-id="${t[0]}" ${state[t[0]]?'checked':''}><label class="task-text" for="task-${t[0]}"><strong>${escapeHtml(t[1])}</strong><small>완료 기준 · ${escapeHtml(t[2])}</small></label><span class="badge ${state[t[0]]?'done':t[4]==='verify'?'verify':''}">${state[t[0]]?'완료':t[4]==='verify'?'검증 대기':'예정'}</span></div>`).join('')}</div></article>`}).join('');
+      $('modules').querySelectorAll('.module-head').forEach(b=>b.addEventListener('click',()=>{const card=b.closest('.module');card.classList.toggle('open');b.setAttribute('aria-expanded',card.classList.contains('open'));}));
+      $('modules').querySelectorAll('input[data-id]').forEach(input=>input.addEventListener('change',()=>{state[input.dataset.id]=input.checked;persist();refresh();}));
+    }
+    function refresh(){ const opened=new Set([...document.querySelectorAll('.module.open')].map(x=>x.id));renderTrail();renderModules();if(opened.size){document.querySelectorAll('.module').forEach(el=>{el.classList.toggle('open',opened.has(el.id));el.querySelector('.module-head').setAttribute('aria-expanded',opened.has(el.id));});}
+      const all=phases.flatMap(p=>p.tasks), done=all.filter(t=>state[t[0]]).length, pct=Math.round(done/all.length*100);$('overallPercent').textContent=pct;$('overallCount').textContent=`${done} / ${all.length} 작업 완료`; $('meterArc').style.setProperty('--progress',pct+'%');$('doneStat').textContent=`${done} / ${all.length}`;$('verifyStat').textContent=all.filter(t=>!state[t[0]]&&t[4]==='verify').length+'건';const m=counts(phases[2]);$('mvpStat').textContent=`${m.done} / ${m.total}`;
+      const next=all.find(t=>!state[t[0]]);$('nextTitle').textContent=next?next[1]:'모든 작업 완료';$('nextCriterion').textContent=next?next[2]:'새로운 목표를 계획할 차례입니다.';
+    }
+    function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+    function png(){const canvas=document.createElement('canvas');canvas.width=1800;canvas.height=790;const ctx=canvas.getContext('2d');if(!ctx){notify('이 브라우저에서는 PNG를 만들 수 없습니다.');return;}ctx.fillStyle='#101722';ctx.fillRect(0,0,1800,790);ctx.fillStyle='#ff974e';ctx.fillRect(100,83,10,43);ctx.fillStyle='#f2f5f6';ctx.font='bold 48px Arial, sans-serif';ctx.fillText('DEATHWISH',130,120);ctx.font='24px Arial, sans-serif';ctx.fillStyle='#9db0bb';ctx.fillText('DEVELOPMENT ROADMAP  /  5 VS 5 TEAM DEATHMATCH',100,170);const all=phases.flatMap(p=>p.tasks),complete=all.filter(t=>state[t[0]]).length;ctx.fillStyle='#ff974e';ctx.font='bold 46px Arial, sans-serif';ctx.fillText(Math.round(complete/all.length*100)+'%',1630,120);ctx.textAlign='right';ctx.font='19px Arial, sans-serif';ctx.fillStyle='#9db0bb';ctx.fillText(complete+' / '+all.length+' TASKS',1700,165);ctx.textAlign='left';
+      const colors={done:'#70d3c0',active:'#ff974e',future:'#657b89'},active=phases.find(p=>counts(p).done<counts(p).total)?.id;ctx.fillStyle='#354653';ctx.fillRect(178,319,1440,4);
+      phases.forEach((p,i)=>{let c=counts(p),x=100+i*322,kind=c.done===c.total?'done':p.id===active?'active':'future',accent=colors[kind];ctx.fillStyle='#192532';roundRect(ctx,x,280,298,329,18,true);ctx.strokeStyle=kind==='active'?accent:'#344554';ctx.lineWidth=2;roundRect(ctx,x,280,298,329,18,false,true);ctx.fillStyle=accent;ctx.beginPath();ctx.arc(x+39,321,17,0,Math.PI*2);ctx.fill();ctx.textAlign='center';ctx.fillStyle='#111923';ctx.font='bold 15px Arial';ctx.fillText(c.done===c.total?'✓':String(i+1),x+39,327);ctx.textAlign='left';ctx.fillStyle='#a3b6bf';ctx.font='15px Arial';ctx.fillText('PHASE '+String(i+1).padStart(2,'0'),x+26,382);ctx.fillStyle=accent;ctx.font='bold 13px Arial';ctx.fillText(kind==='done'?'COMPLETE':kind==='active'?'IN FOCUS':'UPCOMING',x+26,416);ctx.fillStyle='#f0f4f5';ctx.font='bold 24px "Noto Sans KR",Arial';ctx.fillText(p.name,x+26,461,260);ctx.fillStyle='#9eafb9';ctx.font='16px "Noto Sans KR",Arial';ctx.fillText(p.short,x+26,498,258);ctx.fillStyle='#344653';roundRect(ctx,x+26,541,246,9,4,true);ctx.fillStyle=accent;roundRect(ctx,x+26,541,246*c.pct/100,9,4,true);ctx.fillStyle='#b4c3ca';ctx.font='16px Arial';ctx.fillText(c.done+' / '+c.total+' TASKS',x+26,581);ctx.textAlign='right';ctx.fillText(c.pct+'%',x+272,581);ctx.textAlign='left';});ctx.fillStyle='#8fa4af';ctx.font='17px "Noto Sans KR",Arial';ctx.fillText('완료 기준: A가 B를 맞혀 HP 0 → A 팀 득점 1점 → 5대5 경기 종료까지',100,680);ctx.font='14px Arial';ctx.fillText('SOURCE: DeathWish local code & development records · 2026.11.29  |  STATUS: user checklist',100,724);canvas.toBlob(blob=>{if(blob)download(blob,'DeathWish-Roadmap.png');else notify('PNG 생성에 실패했습니다.');},'image/png');}
+    function roundRect(ctx,x,y,w,h,r,fill,stroke){if(w<=0)return;ctx.beginPath();ctx.roundRect(x,y,w,h,Math.min(r,w/2,h/2));if(fill)ctx.fill();if(stroke)ctx.stroke();}
+    $('imageButton').addEventListener('click',png);
+    $('printButton').addEventListener('click',()=>window.print());
+    $('exportDataButton').addEventListener('click',()=>{download(new Blob([JSON.stringify({format:'deathwish-roadmap-v1',exportedAt:new Date().toISOString(),checks:state},null,2)],{type:'application/json'}),'DeathWish-Roadmap-Progress.json');notify('진행 상태를 내보냈습니다.');});
+    $('importButton').addEventListener('click',()=>$('importFile').click());
+    $('importFile').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;try{const data=JSON.parse(await file.text());if(data.format!=='deathwish-roadmap-v1'||!data.checks||typeof data.checks!=='object')throw Error();let valid=Object.entries(data.checks).filter(([id,v])=>id in defaults && typeof v==='boolean');if(!valid.length)throw Error();state={...defaults,...Object.fromEntries(valid)};persist();refresh();notify('진행 상태를 가져왔습니다.');}catch{notify('올바른 DeathWish 진행 상태 파일이 아닙니다.');}finally{e.target.value='';}});
+    $('menuButton').addEventListener('click',()=>{const menu=$('menu');menu.classList.toggle('open');$('menuButton').setAttribute('aria-expanded',menu.classList.contains('open'));});
+    refresh();
+  </script>
+</body>
+</html>
