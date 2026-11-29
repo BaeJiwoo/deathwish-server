@@ -14,8 +14,11 @@ namespace DeathWish.Client
         private const int DOWNSAMPLE_PASS = 1;
         private const int UPSAMPLE_PASS = 2;
         private const int COMPOSITE_PASS = 3;
+        private const int DOF_BLUR_PASS = 4;
+        private const int DOF_COMPOSITE_PASS = 5;
         private const int MAX_BLOOM_LEVELS = 6;
         private const int MIN_BLOOM_SIZE_PIXELS = 8;
+        private const float DOF_TRANSITION_PER_SECOND = 5f;
 
         private static readonly int ThresholdId = Shader.PropertyToID("_Threshold");
         private static readonly int SoftKneeId = Shader.PropertyToID("_SoftKnee");
@@ -24,6 +27,9 @@ namespace DeathWish.Client
         private static readonly int SaturationId = Shader.PropertyToID("_Saturation");
         private static readonly int VignetteId = Shader.PropertyToID("_Vignette");
         private static readonly int BloomTextureId = Shader.PropertyToID("_BloomTex");
+        private static readonly int DofTextureId = Shader.PropertyToID("_DofTex");
+        private static readonly int DofStrengthId = Shader.PropertyToID("_DofStrength");
+        private static readonly int DofBlurAxisId = Shader.PropertyToID("_DofBlurAxis");
 
         [SerializeField, Range(0f, 1f)] private float _bloomThreshold = 1f;
         [SerializeField, Range(0f, 1f)] private float _bloomSoftKnee = 0.708f;
@@ -34,6 +40,21 @@ namespace DeathWish.Client
 
         private readonly RenderTexture[] _levels = new RenderTexture[MAX_BLOOM_LEVELS];
         private Material _material;
+        private Camera _camera;
+        private bool _isAiming;
+        private float _dofStrength;
+
+        private void Awake()
+        {
+            _camera = GetComponent<Camera>();
+            _camera.depthTextureMode |= DepthTextureMode.Depth;
+        }
+
+        /// <summary>Enables the aim depth-of-field transition on the Unity main thread.</summary>
+        public void SetAiming(bool isAiming)
+        {
+            _isAiming = isAiming;
+        }
 
         /// <summary>Creates the effect material owned by this component. Calling again replaces it.</summary>
         public void Initialize(Shader shader)
@@ -59,12 +80,34 @@ namespace DeathWish.Client
             _material.SetFloat(ContrastId, _contrast);
             _material.SetFloat(SaturationId, _saturation);
             _material.SetFloat(VignetteId, _vignette);
+            _dofStrength = Mathf.MoveTowards(_dofStrength, _isAiming ? 1f : 0f,
+                DOF_TRANSITION_PER_SECOND * Time.unscaledDeltaTime);
+
+            RenderTexture dofResult = null;
+            if (_dofStrength > 0f)
+            {
+                int dofWidth = Mathf.Max(1, source.width / 2);
+                int dofHeight = Mathf.Max(1, source.height / 2);
+                RenderTexture horizontal = RenderTexture.GetTemporary(dofWidth, dofHeight, 0, source.format);
+                RenderTexture blurred = RenderTexture.GetTemporary(dofWidth, dofHeight, 0, source.format);
+                dofResult = RenderTexture.GetTemporary(source.width, source.height, 0, source.format);
+                _material.SetVector(DofBlurAxisId, new Vector4(1f, 0f, 0f, 0f));
+                Graphics.Blit(source, horizontal, _material, DOF_BLUR_PASS);
+                _material.SetVector(DofBlurAxisId, new Vector4(0f, 1f, 0f, 0f));
+                Graphics.Blit(horizontal, blurred, _material, DOF_BLUR_PASS);
+                _material.SetTexture(DofTextureId, blurred);
+                _material.SetFloat(DofStrengthId, _dofStrength);
+                Graphics.Blit(source, dofResult, _material, DOF_COMPOSITE_PASS);
+                RenderTexture.ReleaseTemporary(horizontal);
+                RenderTexture.ReleaseTemporary(blurred);
+            }
+            RenderTexture postSource = dofResult != null ? dofResult : source;
 
             // Bloom: prefilter at half size, blur down a mip chain, then add each level back up.
-            int width = source.width / 2;
-            int height = source.height / 2;
+            int width = Mathf.Max(1, source.width / 2);
+            int height = Mathf.Max(1, source.height / 2);
             RenderTexture current = RenderTexture.GetTemporary(width, height, 0, source.format);
-            Graphics.Blit(source, current, _material, PREFILTER_PASS);
+            Graphics.Blit(postSource, current, _material, PREFILTER_PASS);
             _levels[0] = current;
             int levelCount = 1;
             while (levelCount < MAX_BLOOM_LEVELS)
@@ -88,11 +131,15 @@ namespace DeathWish.Client
             }
 
             _material.SetTexture(BloomTextureId, current);
-            Graphics.Blit(source, destination, _material, COMPOSITE_PASS);
+            Graphics.Blit(postSource, destination, _material, COMPOSITE_PASS);
             for (int level = 0; level < levelCount; level++)
             {
                 RenderTexture.ReleaseTemporary(_levels[level]);
                 _levels[level] = null;
+            }
+            if (dofResult != null)
+            {
+                RenderTexture.ReleaseTemporary(dofResult);
             }
         }
 

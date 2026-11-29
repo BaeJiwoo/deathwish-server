@@ -169,6 +169,7 @@ public sealed partial class GameWorld
                     Vector3 spawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? FindSpawnPosition() : FindSpawnPosition();
                     if (IsSpawnBlockedByBarrier(spawn)) spawn = FindSpawnPosition();
                     BodyHandle body = _physics.AddPlayer(spawn);
+                    admission.Movement.StartConnectionTimeout();
                     _players.Add(admission, new WorldPlayer(body, new PlayerState(playerId, admission.Session.SessionId, spawn)));
                     _lastPlayerId = playerId;
                     changed = true;
@@ -198,6 +199,14 @@ public sealed partial class GameWorld
             stageStarted = simulationStarted;
         }
         _simulationTimeSeconds += deltaTimeSeconds;
+        foreach (WorldAdmission admission in _players.Keys)
+        {
+            if (admission.Mode == SnapshotMode.CombatFeedback && !admission.IsDeparted &&
+                !admission.Session.IsDisconnected && admission.Movement.HasConnectionTimedOut())
+            {
+                admission.Session.CloseInactiveConnection();
+            }
+        }
         TickBarriers();
         changed |= StepPhysics(deltaTimeSeconds, isTimingEnabled, ref stageTimes);
         if (isTimingEnabled)
@@ -570,7 +579,7 @@ public sealed partial class GameWorld
         Vector3 origin = shooterFeet + ray.Offset;
         float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction, includeBarriers: false);
         long shotTime = ray.ViewTime?.RenderMicroseconds ?? SimulationTimeMicroseconds;
-        float closest = Math.Min(terrainDistance ?? float.PositiveInfinity, CastBarrierRay(origin, ray.Direction, shotTime));
+        float closest = Math.Min(terrainDistance ?? float.PositiveInfinity, CastBarrierRay(origin, ray.Direction, shotTime, shooter.State.PlayerId));
         WorldPlayer? target = null;
         WorldAdmission? targetAdmission = null;
         Vector3 targetFeet = default;

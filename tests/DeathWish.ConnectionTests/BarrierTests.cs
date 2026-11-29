@@ -174,14 +174,14 @@ internal static partial class AnimationWorldTests
             string prior = FireRendered(world, caster, Vector3.UnitY, direction, beforeCast);
             Require(prior.StartsWith("Raycast hit player") && Health() == 75, "A shot rendered before spawn can reach the target");
             string shielded = FireRendered(world, caster, Vector3.UnitY, direction, whileActive);
-            Require(shielded.StartsWith("Raycast hit terrain") && Health() == 75, "A shot rendered while the wall exists is blocked");
+            Require(shielded.StartsWith("Raycast hit player") && Health() == 50, "The owner's rendered shot passes through their own wall");
             Vector3 offsetBeyondWall = Vector3.UnitY + 2.2f * direction;
             string shoulder = FireRendered(world, caster, offsetBeyondWall, direction, whileActive);
-            Require(shoulder.StartsWith("Raycast hit terrain") && Health() == 75,
-                "A third-person camera beyond the wall still needs a clear path from the player's body");
-            caster.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(new CameraRay(Vector3.UnitY, direction))));
+            Require(shoulder.StartsWith("Raycast hit player") && Health() == 25,
+                "The owner's shoulder-camera shot also passes through their own wall");
+            target.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(new CameraRay(Vector3.UnitY, -direction))));
             world.Tick(TICK_SECONDS);
-            Require(Health() == 75, "Current-time shots also respect the wall");
+            Require(world.GetPlayers().Single(p => p.PlayerId == a.PlayerId).Health == 100, "An opponent's current-time shot is blocked");
             BarrierRosters(caster);
             BarrierRosters(target);
             SendMovement(target, 4, 0, -1);
@@ -197,12 +197,12 @@ internal static partial class AnimationWorldTests
                 world.Tick(TICK_SECONDS);
             }
             long previousSnapshot = (world.CurrentTick - 1) / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT;
-            string recentlyEnded = FireRendered(world, caster, Vector3.UnitY, direction, At(BarrierTime(previousSnapshot)));
-            Require(recentlyEnded.StartsWith("Raycast hit terrain") && Health() == 75, "Expired barriers still block shots rendered before expiry");
+            string recentlyEnded = FireRendered(world, target, Vector3.UnitY, -direction, At(BarrierTime(previousSnapshot)));
+            Require(recentlyEnded.StartsWith("Raycast hit terrain") && Health() == 25, "Expired barriers still block opponents' shots rendered before expiry");
             Tick(world, TICKS_PER_SNAPSHOT);
             ShotViewTime afterExpiry = At(BarrierTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
             string clear = FireRendered(world, caster, Vector3.UnitY, direction, afterExpiry);
-            Require(clear.StartsWith("Raycast hit player") && Health() == 50, "Shots rendered after expiry reach the target again");
+            Require(clear.StartsWith("Raycast hit player") && Health() == 0, "Shots rendered after expiry reach the target again");
             Console.WriteLine("PASS barrier placement and shot occlusion before spawn, while active and across expiry");
         }
         finally

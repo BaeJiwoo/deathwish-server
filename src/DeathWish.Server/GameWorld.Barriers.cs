@@ -120,16 +120,24 @@ public sealed partial class GameWorld
         return false;
     }
 
-    private float CastBarrierRay(Vector3 origin, Vector3 direction, long shotTime,
+    private float CastBarrierRay(Vector3 origin, Vector3 direction, long shotTime, long shooterId,
         float maxDistanceMeters = PlayerPhysicsSimulation.RAY_RANGE_METERS)
     {
         float closest = float.PositiveInfinity;
         foreach (Barrier barrier in _barriers.Values)
         {
+            if (barrier.State.OwnerId == shooterId)
+            {
+                continue;
+            }
             closest = Math.Min(closest, barrier.RayDistance(origin, direction, shotTime));
         }
         foreach (Barrier barrier in _endedBarriers)
         {
+            if (barrier.State.OwnerId == shooterId)
+            {
+                continue;
+            }
             closest = Math.Min(closest, barrier.RayDistance(origin, direction, shotTime));
         }
         return closest <= maxDistanceMeters ? closest : float.PositiveInfinity;
@@ -165,7 +173,7 @@ public sealed partial class GameWorld
             return false;
         }
         Vector3 direction = path / length;
-        float distance = CastBarrierRay(origin, direction, shotTime, length);
+        float distance = CastBarrierRay(origin, direction, shotTime, shooter.State.PlayerId, length);
         if (distance >= length)
         {
             return false;

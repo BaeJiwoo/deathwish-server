@@ -870,6 +870,11 @@ namespace DeathWish.Client
             {
                 bool isZooming = _playerId != 0 && LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked &&
                     Input.GetMouseButton(1);
+                var post = _sceneCamera.GetComponent<PrototypePostProcess>();
+                if (post != null)
+                {
+                    post.SetAiming(isZooming);
+                }
                 float targetFovDegrees = _defaultFieldOfViewDegrees * (isZooming ? ZOOM_FOV_FACTOR : 1f);
                 _sceneCamera.fieldOfView = Mathf.MoveTowards(_sceneCamera.fieldOfView, targetFovDegrees,
                     ZOOM_TRANSITION_DEGREES_PER_SECOND * Time.unscaledDeltaTime);

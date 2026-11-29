@@ -6,6 +6,7 @@ namespace DeathWish.Server;
 internal sealed class MovementMailbox
 {
     internal const int INPUT_TIMEOUT_MS = 250;
+    internal const int CONNECTION_TIMEOUT_SECONDS = 15;
     private const float CENTIDEGREES_PER_RADIAN = 18_000f / MathF.PI;
     private bool _barriersSubscribed;
     private short? _requestedBarrierYaw;
@@ -19,6 +20,7 @@ internal sealed class MovementMailbox
     private MoveInput _latest;
     private AimAngles? _latestAim;
     private long _receivedTimestamp;
+    private long _connectionTimestamp;
     private long _dashTimestamp;
     private Vector3? _dashDirection;
     private bool _hasInput;
@@ -27,6 +29,26 @@ internal sealed class MovementMailbox
     internal MovementMailbox(TimeProvider timeProvider)
     {
         _timeProvider = timeProvider;
+        _receivedTimestamp = _timeProvider.GetTimestamp();
+        _connectionTimestamp = _receivedTimestamp;
+    }
+
+    /// <summary>Checks accepted Unity input against a monotonic clock. Called on the world thread.</summary>
+    internal bool HasConnectionTimedOut()
+    {
+        lock (_sync)
+        {
+            return !_isClosed && _timeProvider.GetElapsedTime(_connectionTimestamp, _timeProvider.GetTimestamp()) >=
+                TimeSpan.FromSeconds(CONNECTION_TIMEOUT_SECONDS);
+        }
+    }
+
+    internal void StartConnectionTimeout()
+    {
+        lock (_sync)
+        {
+            _connectionTimestamp = _timeProvider.GetTimestamp();
+        }
     }
 
     /// <summary>Thread-safe latest-input replacement. Rejected sequences do not refresh the receive timestamp.</summary>
@@ -41,6 +63,7 @@ internal sealed class MovementMailbox
             }
 
             _receivedTimestamp = _timeProvider.GetTimestamp();
+            _connectionTimestamp = _receivedTimestamp;
             _latest = input;
             _latestAim = aim ?? _latestAim;
             bool hasStandingDashPress = (input.Buttons & (MovementButtons.Dash | MovementButtons.Crouch)) == MovementButtons.Dash;

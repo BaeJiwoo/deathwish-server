@@ -172,6 +172,12 @@ public sealed class ClientSession
         }
     }
 
+    /// <summary>Requests transport closure without blocking the world loop; ChannelInactive performs cleanup.</summary>
+    internal void CloseInactiveConnection()
+    {
+        _ = CloseAsync();
+    }
+
     private void StopOutput()
     {
         lock (_outputSync)

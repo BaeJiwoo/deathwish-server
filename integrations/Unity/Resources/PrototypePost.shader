@@ -1,6 +1,6 @@
 Shader "Hidden/DeathWish/PrototypePost"
 {
-    // Passes used by PrototypePostProcess: 0 bloom prefilter, 1 downsample, 2 additive upsample, 3 composite.
+    // Passes 0–3 implement bloom and grading; passes 4–5 blur and composite depth of field.
     Properties
     {
         _MainTex ("Source", 2D) = "white" {}
@@ -11,6 +11,10 @@ Shader "Hidden/DeathWish/PrototypePost"
     sampler2D _MainTex;
     float4 _MainTex_TexelSize;
     sampler2D _BloomTex;
+    sampler2D _DofTex;
+    UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
+    float4 _DofBlurAxis;
+    float _DofStrength;
     half _Threshold;
     half _SoftKnee;
     half _Intensity;
@@ -83,6 +87,44 @@ Shader "Hidden/DeathWish/PrototypePost"
                 float2 fromCenter = input.uv - 0.5;
                 color *= 1.0 - _Vignette * smoothstep(0.15, 0.55, dot(fromCenter, fromCenter));
                 return half4(saturate(color), 1);
+            }
+            ENDCG
+        }
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            half4 frag(v2f_img input) : SV_Target
+            {
+                float2 stepUv = _MainTex_TexelSize.xy * _DofBlurAxis.xy * 1.5;
+                half3 color = tex2D(_MainTex, input.uv).rgb * 0.227027;
+                color += (tex2D(_MainTex, input.uv + stepUv * 1.384615).rgb +
+                    tex2D(_MainTex, input.uv - stepUv * 1.384615).rgb) * 0.316216;
+                color += (tex2D(_MainTex, input.uv + stepUv * 3.230769).rgb +
+                    tex2D(_MainTex, input.uv - stepUv * 3.230769).rgb) * 0.070270;
+                return half4(color, 1);
+            }
+            ENDCG
+        }
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment frag
+            half4 frag(v2f_img input) : SV_Target
+            {
+                float2 depthUv = input.uv;
+                #if UNITY_UV_STARTS_AT_TOP
+                if (_MainTex_TexelSize.y < 0) depthUv.y = 1 - depthUv.y;
+                #endif
+                float focusDepth = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, float2(0.5, 0.5)));
+                float pixelDepth = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, depthUv));
+                float focusRange = max(0.75, focusDepth * 0.12);
+                float blur = smoothstep(focusRange, focusRange * 3.0, abs(pixelDepth - focusDepth)) * _DofStrength;
+                half3 sharp = tex2D(_MainTex, input.uv).rgb;
+                half3 blurred = tex2D(_DofTex, input.uv).rgb;
+                return half4(lerp(sharp, blurred, blur), 1);
             }
             ENDCG
         }

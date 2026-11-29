@@ -12,11 +12,43 @@ static class WorldAdmissionTests
         VerifyCapacityAndDeparture();
         VerifyActiveCapacityAndOldDeparture();
         VerifyImmediateDisconnect();
+        VerifyUnresponsiveUnityDeparture();
         await VerifyConcurrentDeparture();
         await VerifyLoopCleanup(false);
         await VerifyLoopCleanup(true);
         await VerifyPreCancelledCleanup();
         Console.WriteLine("PASS world admission, player identities, bounded FIFO commands, guaranteed departure, races, and terminal cleanup");
+    }
+
+    private static void VerifyUnresponsiveUnityDeparture()
+    {
+        var clock = new ManualTimeProvider();
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 1, 4, 4, clock, roomMaps: [GameMaps.FLAT]);
+        var handler = new GameChannelHandler(sessions, rooms);
+        var channel = new EmbeddedChannel(handler);
+        GameWorld world = rooms.GetWorlds()[0];
+        try
+        {
+            Guid sessionId = handler.Session!.SessionId;
+            Require(rooms.Join(sessionId, 1, SnapshotMode.CombatFeedback) == RoomJoinResult.Success, "Unity joins the room");
+            world.Tick(1f / 30);
+            long playerId = world.GetPlayers().Single().PlayerId;
+            clock.Advance(TimeSpan.FromSeconds(MovementMailbox.CONNECTION_TIMEOUT_SECONDS));
+            world.Tick(1f / 30);
+            channel.RunPendingTasks();
+            world.Tick(1f / 30);
+            Require(world.PlayerCount == 0 && rooms.GetRoomId(sessionId) == null && sessions.Count == 0,
+                "An unresponsive Unity connection leaves the room and removes its player");
+            Require(!world.TryGetPlayerAnimationPose(playerId, new AnimationBonePose[AnimationRig.BONE_COUNT]),
+                "An unresponsive player's hitboxes are removed");
+            Console.WriteLine("PASS unresponsive Unity departure removes room membership, player and hitboxes");
+        }
+        finally
+        {
+            channel.FinishAndReleaseAll();
+            world.Shutdown();
+        }
     }
 
     private static void VerifyAdmissionAndRejoin()

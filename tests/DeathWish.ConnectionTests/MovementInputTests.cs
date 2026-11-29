@@ -39,6 +39,22 @@ internal static class MovementInputTests
         Reject(() => new MoveInput(0, 1.0000001f, 0).Validate());
         Console.WriteLine("PASS client rotated input: reproduced boundary angles, full yaw sweep, analog/stop, finite bounds and strict server validation");
         VerifyDashMailbox();
+        VerifyConnectionTimeout();
+    }
+
+    private static void VerifyConnectionTimeout()
+    {
+        var clock = new ManualTimeProvider();
+        var mailbox = new MovementMailbox(clock);
+        clock.Advance(TimeSpan.FromSeconds(MovementMailbox.CONNECTION_TIMEOUT_SECONDS - 1));
+        Require(!mailbox.HasConnectionTimedOut(), "A new connection has a grace period");
+        Require(mailbox.TrySetInput(new MoveInput(1, 0, 0)), "Idle input refreshes connection activity");
+        clock.Advance(TimeSpan.FromSeconds(MovementMailbox.CONNECTION_TIMEOUT_SECONDS - 1));
+        Require(!mailbox.HasConnectionTimedOut(), "Recent idle input keeps connection alive");
+        Require(!mailbox.TrySetInput(new MoveInput(1, 0, 0)), "Duplicate input is rejected");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Require(mailbox.HasConnectionTimedOut(), "Stale input does not keep a connection alive");
+        Console.WriteLine("PASS connection timeout grace, accepted idle input and stale sequence");
     }
 
     private static void VerifyDashMailbox()
