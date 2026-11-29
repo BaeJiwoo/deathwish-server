@@ -65,6 +65,7 @@ internal static class AnimationProtocolTests
         VerifyGaitWire(snapshot.Positions);
         VerifyAimWire(snapshot.Positions);
         VerifyShotWire();
+        VerifyRenderedRayWire();
         Console.WriteLine("PASS animation wire opt-in, full 1024-player frame, fragmentation, immutable poses and malformed payloads");
     }
 
@@ -152,6 +153,31 @@ internal static class AnimationProtocolTests
             payload[^5] = 101;
             RequireInvalid(() => GaitSnapshotCodec.DecodeCombat(payload), "Out-of-range health rejected");
         });
+    }
+
+    private static void VerifyRenderedRayWire()
+    {
+        var ray = new CameraRay(Vector3.UnitY, Vector3.UnitZ, new ShotViewTime(100_000, 200_000, 150_000));
+        byte[] frame = ActionCodec.EncodeRay(ray);
+        byte[] body = frame[PacketCodec.HEADER_SIZE..];
+        Require(frame[2] == 23 && body.Length == 48 &&
+            BinaryPrimitives.ReadInt64BigEndian(body.AsSpan(24)) == 100_000 &&
+            BinaryPrimitives.ReadInt64BigEndian(body.AsSpan(32)) == 200_000 &&
+            BinaryPrimitives.ReadInt64BigEndian(body.AsSpan(40)) == 150_000, "Timed ray clock layout");
+        var reader = new PacketReader();
+        reader.Feed(frame.AsSpan(0, 5), (_, _) => throw new Exception("Partial timed ray emitted"));
+        bool received = false;
+        reader.Feed(frame.AsSpan(5), (type, payload) =>
+        {
+            CameraRay decoded = ActionCodec.DecodeRay(type, payload);
+            received = decoded.ViewTime?.RenderMicroseconds == 150_000 && decoded.Offset == ray.Offset &&
+                decoded.Direction == ray.Direction;
+        });
+        Require(received, "Fragmented timed ray round trip");
+        RequireInvalid(() => ActionCodec.DecodeRay(body), "Legacy ray rejects extra fields");
+        RequireInvalid(() => ActionCodec.DecodeRay(MessageType.RenderedCameraRay, body[..24]), "Timed ray requires all timestamps");
+        BinaryPrimitives.WriteInt64BigEndian(body.AsSpan(40), 210_000);
+        RequireInvalid(() => ActionCodec.DecodeRay(MessageType.RenderedCameraRay, body), "Render time outside endpoints");
     }
 
     private static void VerifyShotWire()

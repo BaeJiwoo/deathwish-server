@@ -4,7 +4,7 @@ using DeathWish.Server;
 using DotNetty.Buffers;
 using DotNetty.Transport.Channels.Embedded;
 
-internal static class AnimationWorldTests
+internal static partial class AnimationWorldTests
 {
     private const float TICK_SECONDS = 1f / 30;
     private const int TICKS_PER_SNAPSHOT = 3;
@@ -14,6 +14,7 @@ internal static class AnimationWorldTests
 
     internal static void Run()
     {
+        VerifyRenderedShots();
         VerifyCombatLifecycle();
         VerifyWorldSnapshots();
         VerifyBlockedWalking();

@@ -284,3 +284,7 @@ Implemented for review. Space requests one grounded jump to player height. Left 
 ## Damage and respawn
 
 Implemented for review. Player hits reduce health by 25. At zero health the server disables the player for five simulation seconds and then respawns the same ID at the origin. Unity receives health and life numbers in mode 5.
+
+## Moving hitscan
+
+Implemented for review. Message 23 pairs the queued camera ray with the displayed snapshot interval. The world loop resolves a bounded historical query and applies damage to the current life. The [November 29 replay and verification results](devlog/2026-11-29.md) cover all 30 recorded shots, cover, intentional misses, unavailable times and respawn. Live TCP verification remains pending.

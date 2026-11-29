@@ -32,6 +32,7 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 20 | AimedGaitWorldSnapshot | Server to mode 3 or 4 client | Positions, server time and ordered gait records with camera yaw and pitch |
 | 21 | ShotFired | Server to other mode 4 or 5 clients in the room | Shooter PlayerId and shot simulation time in microseconds, both positive signed int64 big-endian |
 | 22 | CombatWorldSnapshot | Server to mode 5 client | Aimed gait, health and life number for every roster entry |
+| 23 | RenderedCameraRay | Client to server | 48 bytes. Same 24-byte camera geometry as message 9, then three big-endian signed int64 simulation times in microseconds: first snapshot, second snapshot, rendered time |
 
 The server processes one queued action per player per fixed tick in arrival order. A grounded jump applies an upward impulse targeting a 1.8 m rise under positive room gravity. The server casts up to 100 m from the authoritative foot position plus camera offset (maximum 8 m), excluding the requesting body.
 
@@ -152,7 +153,7 @@ An admitted client can send type 19 in any snapshot mode. Type 6 and type 19 sha
 
 ### Shot feedback
 
-On each accepted camera ray (message 9), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other mode 4 or 5 player already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
+On each accepted camera ray (message 9 or 23), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other mode 4 or 5 player already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
 
 The shooter captures the camera ray and visible muzzle before applying its local recoil. Observers use the event to animate the shooter's upper body and rifle. The server owns raycasts throughout.
 
@@ -394,3 +395,11 @@ Console and Unity use the shared `MovementInput.FromLocalAxes` helper. Local axe
 Mode 5 uses the same positions, simulation clock and ordered gait records as mode 4. Each gait record appends current health (uint8, 0 to 100) and a life number (uint32 big-endian, initially 0). A life number increments on respawn, allowing renderers to snap across lives even when a snapshot is skipped.
 
 The server applies 25 damage to the nearest living player hit by a shot. At zero health the player retains their ID and last foot position in the roster. Their physics body and hitboxes are removed. Movement, jumping and firing are disabled for five simulation seconds. Each discarded shot receives a private RaycastResult so the shooter's FIFO stays aligned. At expiry the server creates a fresh body with feet at (0, 0, 0), full health and zero velocity.
+
+### Render-time hit detection
+
+Unity captures message 23 from the same camera and snapshot interpolation sample used for the click. It queues the complete request before local recoil. Install the updated server before using this Unity client. Existing clients can still send message 9 for a current-state ray.
+
+The three positive times satisfy `first <= rendered <= second`. Unity uses identical timestamps when displaying a snapshot endpoint. The server requires published endpoints from the current shooter's life. A future endpoint, a render time older than 250 ms at processing, a bracket wider than 300 ms or unavailable shooter history receives a private message 10 containing `Raycast rejected: render time unavailable`. The server broadcasts message 21 only for accepted shots. Malformed wire lengths and unordered timestamps are protocol errors.
+
+Each player retains eight compact pose records from the room's 10 Hz snapshot stream. The server uses the two requested frames even when an intermediate snapshot was skipped by the client. It interpolates the shooter's feet and each eligible target's feet and bone orientations, rebuilds the oriented boxes along the rig, and tests them against the ray and static terrain. The nearest unobstructed hit applies damage to the current life. Death clears that player's history. Respawn and new admission start fresh. All queries run on the world loop without moving live physics bodies.

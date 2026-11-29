@@ -5,13 +5,35 @@ using System.Numerics;
 
 namespace DeathWish.Protocol;
 
+/// <summary>The two published snapshot times and the point displayed between them, all on the server simulation clock.</summary>
+public readonly struct ShotViewTime
+{
+    public long FromMicroseconds { get; }
+    public long ToMicroseconds { get; }
+    public long RenderMicroseconds { get; }
+
+    public ShotViewTime(long fromMicroseconds, long toMicroseconds, long renderMicroseconds)
+    {
+        if (fromMicroseconds <= 0 || renderMicroseconds < fromMicroseconds || renderMicroseconds > toMicroseconds)
+        {
+            throw new InvalidDataException("Invalid shot render interval.");
+        }
+        FromMicroseconds = fromMicroseconds;
+        ToMicroseconds = toMicroseconds;
+        RenderMicroseconds = renderMicroseconds;
+    }
+}
+
 public readonly struct CameraRay
 {
     private const float MAX_CAMERA_OFFSET_METERS = 8f;
     public Vector3 Offset { get; }
     public Vector3 Direction { get; }
+    public ShotViewTime? ViewTime { get; }
 
-    public CameraRay(Vector3 offset, Vector3 direction)
+    public CameraRay(Vector3 offset, Vector3 direction) : this(offset, direction, null) { }
+
+    public CameraRay(Vector3 offset, Vector3 direction, ShotViewTime? viewTime)
     {
         float length = direction.Length();
         if (!(offset.LengthSquared() <= MAX_CAMERA_OFFSET_METERS * MAX_CAMERA_OFFSET_METERS) ||
@@ -21,6 +43,11 @@ public readonly struct CameraRay
         }
         Offset = offset;
         Direction = direction / length;
+        if (viewTime.HasValue && viewTime.Value.FromMicroseconds <= 0)
+        {
+            throw new InvalidDataException("Invalid shot render interval.");
+        }
+        ViewTime = viewTime;
     }
 }
 
@@ -49,6 +76,7 @@ public static class ActionCodec
 {
     private const int VECTOR_SIZE = 3 * sizeof(float);
     private const int RAY_SIZE = 2 * VECTOR_SIZE;
+    private const int RENDERED_RAY_SIZE = RAY_SIZE + 3 * sizeof(long);
 
     private const int SHOT_EVENT_SIZE = 2 * sizeof(long);
 
@@ -79,22 +107,40 @@ public static class ActionCodec
 
     public static byte[] EncodeRay(CameraRay ray)
     {
-        var validated = new CameraRay(ray.Offset, ray.Direction);
-        var frame = new byte[PacketCodec.HEADER_SIZE + RAY_SIZE];
-        frame[1] = RAY_SIZE;
-        frame[2] = (byte)MessageType.CameraRay;
+        var validated = new CameraRay(ray.Offset, ray.Direction, ray.ViewTime);
+        int size = ray.ViewTime.HasValue ? RENDERED_RAY_SIZE : RAY_SIZE;
+        var frame = new byte[PacketCodec.HEADER_SIZE + size];
+        frame[1] = (byte)size;
+        frame[2] = (byte)(ray.ViewTime.HasValue ? MessageType.RenderedCameraRay : MessageType.CameraRay);
         WriteVector(frame.AsSpan(PacketCodec.HEADER_SIZE), validated.Offset);
         WriteVector(frame.AsSpan(PacketCodec.HEADER_SIZE + VECTOR_SIZE), validated.Direction);
+        if (ray.ViewTime is ShotViewTime time)
+        {
+            Span<byte> times = frame.AsSpan(PacketCodec.HEADER_SIZE + RAY_SIZE);
+            BinaryPrimitives.WriteInt64BigEndian(times, time.FromMicroseconds);
+            BinaryPrimitives.WriteInt64BigEndian(times.Slice(sizeof(long)), time.ToMicroseconds);
+            BinaryPrimitives.WriteInt64BigEndian(times.Slice(2 * sizeof(long)), time.RenderMicroseconds);
+        }
         return frame;
     }
 
-    public static CameraRay DecodeRay(byte[] payload)
+    public static CameraRay DecodeRay(byte[] payload) => DecodeRay(MessageType.CameraRay, payload);
+
+    public static CameraRay DecodeRay(MessageType type, byte[] payload)
     {
-        if (payload.Length != RAY_SIZE)
+        ShotViewTime? time = null;
+        if (type == MessageType.RenderedCameraRay && payload.Length == RENDERED_RAY_SIZE)
+        {
+            ReadOnlySpan<byte> times = payload.AsSpan(RAY_SIZE);
+            time = new ShotViewTime(BinaryPrimitives.ReadInt64BigEndian(times),
+                BinaryPrimitives.ReadInt64BigEndian(times.Slice(sizeof(long))),
+                BinaryPrimitives.ReadInt64BigEndian(times.Slice(2 * sizeof(long))));
+        }
+        else if (type != MessageType.CameraRay || payload.Length != RAY_SIZE)
         {
             throw new InvalidDataException("Invalid ray length.");
         }
-        return new CameraRay(ReadVector(payload), ReadVector(payload.AsSpan(VECTOR_SIZE)));
+        return new CameraRay(ReadVector(payload), ReadVector(payload.AsSpan(VECTOR_SIZE)), time);
     }
 
     public static byte[] EncodeResult(string message)

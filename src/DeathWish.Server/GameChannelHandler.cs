@@ -54,7 +54,8 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
                 }
                 return;
             case MessageType.CameraRay:
-                CameraRay ray = ActionCodec.DecodeRay(payload);
+            case MessageType.RenderedCameraRay:
+                CameraRay ray = ActionCodec.DecodeRay(type, payload);
                 if (Session is not null)
                 {
                     _rooms.GetActiveMailbox(Session.SessionId)?.EnqueueAction(ray);

@@ -90,10 +90,12 @@ namespace DeathWish.Client
         private readonly Dictionary<long, AnimationFramePlayer> _players;
 
         internal double ServerTimeSeconds { get; }
+        internal long ServerTimeMicroseconds { get; }
 
         internal AnimationFrame(GaitWorldSnapshot snapshot, double serverTimeSeconds)
         {
             ServerTimeSeconds = serverTimeSeconds;
+            ServerTimeMicroseconds = snapshot.ServerTimeMicroseconds;
             _players = new Dictionary<long, AnimationFramePlayer>(snapshot.Players.Count);
 
             // Position and gait are paired by the roster order in one complete snapshot.
@@ -131,6 +133,19 @@ namespace DeathWish.Client
         internal float Fraction { get; }
         internal double ServerTimeSeconds => _previous.ServerTimeSeconds +
             (_next.ServerTimeSeconds - _previous.ServerTimeSeconds) * Fraction;
+        internal ShotViewTime ShotTime
+        {
+            get
+            {
+                long from = _previous.ServerTimeMicroseconds;
+                long to = _next.ServerTimeMicroseconds;
+                long render = from + (long)Math.Round((to - from) * (double)Fraction);
+                // An endpoint needs only the one snapshot that contributed to the image.
+                return render == from || render == to
+                    ? new ShotViewTime(render, render, render)
+                    : new ShotViewTime(from, to, render);
+            }
+        }
 
         internal AnimationRenderSample(AnimationFrame previous, AnimationFrame next, float fraction)
         {

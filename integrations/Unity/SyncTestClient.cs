@@ -62,6 +62,7 @@ namespace DeathWish.Client
         private readonly Dictionary<long, Vector3> _blendStarts = new Dictionary<long, Vector3>();
         private double _blendStartSeconds;
         private bool _hasSnapshot;
+        private ShotViewTime? _renderedShotTime;
         private readonly Dictionary<long, Transform> _markers = new Dictionary<long, Transform>();
         private readonly Dictionary<long, PositionGizmos> _positionGizmos = new Dictionary<long, PositionGizmos>();
         private readonly Dictionary<long, ServerCharacterView> _serverCharacters = new Dictionary<long, ServerCharacterView>();
@@ -416,15 +417,8 @@ namespace DeathWish.Client
 
         private void ApplyGaitSnapshot(GaitWorldSnapshot snapshot, double nowSeconds)
         {
-            if (_usesServerAnimation)
-            {
-                _animationTimeline.Add(snapshot, nowSeconds);
-                SetPositions(snapshot.Positions);
-            }
-            else
-            {
-                ApplySnapshot(snapshot.Positions, nowSeconds);
-            }
+            _animationTimeline.Add(snapshot, nowSeconds);
+            SetPositions(snapshot.Positions);
 
             foreach (GaitPlayer player in snapshot.Players)
             {
@@ -630,6 +624,10 @@ namespace DeathWish.Client
 
         private void QueueLocalShot(Transform marker, double nowSeconds)
         {
+            if (!_renderedShotTime.HasValue)
+            {
+                return;
+            }
             // The ray and tracer refer to the visible muzzle at the instant of the click.
             _actions.Enqueue(CaptureShot(marker));
             if (_usesServerAnimation)
@@ -702,7 +700,7 @@ namespace DeathWish.Client
             Vector3 offset = _viewCamera.position - marker.position;
             Vector3 forward = _sceneCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f)).direction;
             var request = new CameraRay(new System.Numerics.Vector3(offset.x, offset.y, offset.z),
-                new System.Numerics.Vector3(forward.x, forward.y, forward.z));
+                new System.Numerics.Vector3(forward.x, forward.y, forward.z), _renderedShotTime);
             Vector3 trailStart;
             if (!_serverCharacters.TryGetValue(_playerId, out ServerCharacterView character) ||
                 !character.TryGetMuzzlePosition(out trailStart))
@@ -714,6 +712,7 @@ namespace DeathWish.Client
 
         private void RenderWorld(double nowSeconds)
         {
+            _renderedShotTime = null;
             if (_viewCamera == null)
             {
                 return;
@@ -763,20 +762,20 @@ namespace DeathWish.Client
                     UpdatePositionGizmos(player.Key, marker, player.Value);
                     continue;
                 }
-                if (!_usesServerAnimation && !marker.gameObject.activeSelf)
-                {
-                    marker.gameObject.SetActive(true);
-                }
                 if (isLocalPlayer)
                 {
                     marker.rotation = Quaternion.Euler(0f, _yawDegrees, 0f);
                 }
-                if (_usesServerAnimation)
+                if (hasAnimation || _usesServerAnimation)
                 {
-                    RenderAnimatedPlayer(marker, player.Key, player.Value, hasAnimation, animation, isLocalPlayer, nowSeconds);
+                    RenderSnapshotPlayer(marker, player.Key, player.Value, hasAnimation, animation, isLocalPlayer, nowSeconds);
                 }
                 else
                 {
+                    if (!marker.gameObject.activeSelf)
+                    {
+                        marker.gameObject.SetActive(true);
+                    }
                     marker.position = DisplayPosition(player.Key, player.Value, fraction);
                 }
 
@@ -805,7 +804,7 @@ namespace DeathWish.Client
             _viewCamera.SetPositionAndRotation(pivot + boom, orbit);
         }
 
-        private void RenderAnimatedPlayer(Transform marker, long id, Vector3 position, bool hasAnimation,
+        private void RenderSnapshotPlayer(Transform marker, long id, Vector3 position, bool hasAnimation,
             AnimationRenderSample sample, bool isLocalPlayer, double nowSeconds)
         {
             if (!hasAnimation || !sample.TryGetPlayer(id, out AnimationFramePlayer previous, out AnimationFramePlayer next))
@@ -818,9 +817,30 @@ namespace DeathWish.Client
                 return;
             }
 
+            if (sample.Fraction >= 1f)
+            {
+                previous = next;
+            }
+            // A respawn becomes hittable and visible together on the new life's timeline.
+            if (previous.Gait.Life != next.Gait.Life ||
+                (_combatPlayers.TryGetValue(id, out GaitPlayer current) && previous.Gait.Life != current.Life))
+            {
+                marker.position = position;
+                marker.gameObject.SetActive(false);
+                return;
+            }
+            marker.position = Vector3.Lerp(previous.Position, next.Position, sample.Fraction);
+            if (isLocalPlayer)
+            {
+                _renderedShotTime = sample.ShotTime;
+            }
             if (!marker.gameObject.activeSelf)
             {
                 marker.gameObject.SetActive(true);
+            }
+            if (!_usesServerAnimation)
+            {
+                return;
             }
             if (!_serverCharacters.TryGetValue(id, out ServerCharacterView character))
             {
@@ -828,10 +848,6 @@ namespace DeathWish.Client
                 _serverCharacters.Add(id, character);
             }
 
-            // Never interpolate a new life from its death position on the delayed render timeline.
-            bool sameLife = previous.Gait.Life == next.Gait.Life &&
-                (!_combatPlayers.TryGetValue(id, out GaitPlayer current) || current.Life == previous.Gait.Life);
-            marker.position = sameLife ? Vector3.Lerp(previous.Position, next.Position, sample.Fraction) : position;
             float aimYawDegrees = _yawDegrees;
             float aimPitchDegrees = _pitchDegrees;
             if (!isLocalPlayer)
@@ -1066,6 +1082,7 @@ namespace DeathWish.Client
             _playerId = 0;
             _lastTick = 0;
             _hasSnapshot = false;
+            _renderedShotTime = null;
             _sequence = 0;
             _yawDegrees = 0;
             _pitchDegrees = DEFAULT_PITCH_DEGREES;

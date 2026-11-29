@@ -36,6 +36,12 @@ static void VerifyEcho(byte[] request, string expected, int split)
     finally { response.Release(); channel.FinishAndReleaseAll(); }
 }
 
+if (args.Length == 3 && args[0] == "--moving-aim")
+{
+    AnimationWorldTests.RunMovingAimReplay(args[1], args[2]);
+    return 0;
+}
+
 ServerOptionsTests.Run();
 GravityTests.Run();
 PrimitiveTests.Run();

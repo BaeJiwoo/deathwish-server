@@ -22,7 +22,8 @@ public enum MessageType : byte
     AimedMoveInput = 19,
     AimedGaitWorldSnapshot = 20,
     ShotFired = 21,
-    CombatWorldSnapshot = 22
+    CombatWorldSnapshot = 22,
+    RenderedCameraRay = 23
 }
 
 public static class PacketCodec
@@ -238,7 +239,7 @@ public static class PacketCodec
         if (type != MessageType.EchoRequest && type != MessageType.EchoResponse &&
             type != MessageType.JoinRoomRequest && type != MessageType.JoinRoomResponse && type != MessageType.JoinAck &&
             type != MessageType.MoveInput && type != MessageType.WorldSnapshot && type != MessageType.Jump &&
-            type != MessageType.CameraRay && type != MessageType.RaycastResult &&
+            type != MessageType.CameraRay && type != MessageType.RenderedCameraRay && type != MessageType.RaycastResult &&
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
             type != MessageType.CombatWorldSnapshot)
