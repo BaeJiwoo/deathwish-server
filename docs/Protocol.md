@@ -10,7 +10,7 @@ The server and MockClient share `DeathWish.Protocol` (.NET Standard 2.1). This r
 | 2 | 1 byte | Message type |
 | 3 | N bytes | Payload |
 
-Maximum payload length is 4096 bytes for ordinary messages. Server-to-client WorldSnapshot (7) permits up to 20,494 bytes, AnimatedWorldSnapshot (17) permits up to 45,082 bytes, GaitWorldSnapshot (18) permits up to 27,670 bytes, and AimedGaitWorldSnapshot (20) permits up to 31,766 bytes. Each supports up to 1,024 players. The inbound server length decoder permits frames up to 4,099 bytes. A complete frame is 3 + N bytes. Header and payload may arrive across multiple reads, and one read may contain multiple frames. Each connection owns a PacketReader. Completed payload arrays belong to the recipient.
+Maximum payload length is 4096 bytes for ordinary messages. Server-to-client WorldSnapshot (7) permits up to 20,494 bytes, AnimatedWorldSnapshot (17) permits up to 45,082 bytes, GaitWorldSnapshot (18) permits up to 27,670 bytes, AimedGaitWorldSnapshot (20) permits up to 31,766 bytes, and CombatWorldSnapshot (22) permits up to 36,886 bytes. Each supports up to 1,024 players. The inbound server length decoder permits frames up to 4,099 bytes. A complete frame is 3 + N bytes. Header and payload may arrive across multiple reads, and one read may contain multiple frames. Each connection owns a PacketReader. Completed payload arrays belong to the recipient.
 
 ## Message types
 
@@ -30,7 +30,8 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 18 | GaitWorldSnapshot | Server to mode 2 client | Full positional snapshot, server time and ordered gait states |
 | 19 | AimedMoveInput | Client to server | MoveInput payload followed by signed int16 camera yaw and pitch |
 | 20 | AimedGaitWorldSnapshot | Server to mode 3 or 4 client | Positions, server time and ordered gait records with camera yaw and pitch |
-| 21 | ShotFired | Server to other mode 4 clients in the room | Shooter PlayerId and shot simulation time in microseconds, both positive signed int64 big-endian |
+| 21 | ShotFired | Server to other mode 4 or 5 clients in the room | Shooter PlayerId and shot simulation time in microseconds, both positive signed int64 big-endian |
+| 22 | CombatWorldSnapshot | Server to mode 5 client | Aimed gait, health and life number for every roster entry |
 
 The server processes one queued action per player per fixed tick in arrival order. A grounded jump applies an upward impulse targeting a 1.8 m rise under positive room gravity. The server casts up to 100 m from the authoritative foot position plus camera offset (maximum 8 m), excluding the requesting body.
 
@@ -47,7 +48,7 @@ Existing Echo frames are unchanged. Older endpoints do not support message IDs 3
 | Message | Payload offset | Size | Field |
 | --- | --- | --- | --- |
 | JoinRoomRequest | 0 | 4 bytes | RoomId |
-| JoinRoomRequest | 4 | 1 optional byte | Snapshot mode: `1` for bone poses, `2` for gait, `3` for gait with camera aim, or `4` for aimed gait plus remote shot events |
+| JoinRoomRequest | 4 | 1 optional byte | Snapshot mode: `1` for bone poses, `2` for gait, `3` for gait with camera aim, `4` for aimed gait plus remote shot events, or `5` for combat snapshots and remote shot events |
 | JoinRoomResponse | 0 | 4 bytes | Requested RoomId, including on failure |
 | JoinRoomResponse | 4 | 1 byte | RoomJoinResult |
 
@@ -138,7 +139,7 @@ All multibyte fields are big-endian. The payload is `22 + 27 × player count` by
 
 ## Camera aim and gait
 
-Unity joins with mode 4 using `JoinShootingRoomAsync`. A mode 3 observer using `JoinAimedGaitRoomAsync` receives the same gait snapshots. Unity sends message 19 at the normal movement input cadence, including at rest. A single sequence number orders the movement and camera sample together. The first 12 payload bytes have the type 6 layout. The final four bytes are signed, big-endian int16 angles in hundredths of a degree.
+Unity joins with mode 5 using `JoinCombatRoomAsync`. Modes 3 and 4 receive aimed gait snapshots. Unity sends message 19 at the normal movement input cadence, including at rest. A single sequence number orders the movement and camera sample together. The first 12 payload bytes have the type 6 layout. The final four bytes are signed, big-endian int16 angles in hundredths of a degree.
 
 | Payload offset | Range | Meaning |
 | --- | --- | --- |
@@ -151,7 +152,7 @@ An admitted client can send type 19 in any snapshot mode. Type 6 and type 19 sha
 
 ### Shot feedback
 
-On each accepted camera ray (message 9), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other mode 4 player already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
+On each accepted camera ray (message 9), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other mode 4 or 5 player already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
 
 The shooter captures the camera ray and visible muzzle before applying its local recoil. Observers use the event to animate the shooter's upper body and rifle. The server owns raycasts throughout.
 
@@ -386,3 +387,10 @@ WASD console and Unity setup: [movement integration guide](../integrations/Unity
 ### Client input conversion and focus
 
 Console and Unity use the shared `MovementInput.FromLocalAxes` helper. Local axes are validated, diagonal input is normalized, yaw rotation uses double precision, and final X/Z components are clamped to [-1, 1] to prevent floating-point rounding from creating invalid packets. Wire validation remains strict. Console WASD requires a standalone Windows Console Host window; the actual console HWND must be foreground, and hidden pseudoconsole hosts are rejected. The provided launcher opens a supported window. Unity sends after processing the current snapshot so an immediate send failure cannot invalidate a subsequent connection read in that frame.
+
+
+### Combat snapshot and respawn
+
+Mode 5 uses the same positions, simulation clock and ordered gait records as mode 4. Each gait record appends current health (uint8, 0 to 100) and a life number (uint32 big-endian, initially 0). A life number increments on respawn, allowing renderers to snap across lives even when a snapshot is skipped.
+
+The server applies 25 damage to the nearest living player hit by a shot. At zero health the player retains their ID and last foot position in the roster. Their physics body and hitboxes are removed. Movement, jumping and firing are disabled for five simulation seconds. Each discarded shot receives a private RaycastResult so the shooter's FIFO stays aligned. At expiry the server creates a fresh body with feet at (0, 0, 0), full health and zero velocity.

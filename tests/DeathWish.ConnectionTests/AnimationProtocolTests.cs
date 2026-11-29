@@ -24,7 +24,7 @@ internal static class AnimationProtocolTests
         Require(gaitJoin.SequenceEqual(new byte[] { 0, 5, 3, 0, 0, 0, 1, 2 }) &&
             PacketCodec.DecodeJoinRoomRequest(gaitJoin[PacketCodec.HEADER_SIZE..]).Mode == SnapshotMode.Gait,
             "Compact gait is explicitly requested with its own mode byte");
-        animatedJoin[^1] = 5;
+        animatedJoin[^1] = byte.MaxValue;
         RequireInvalid(() => PacketCodec.DecodeJoinRoomRequest(animatedJoin[PacketCodec.HEADER_SIZE..]), "Unknown feature flag");
 
         var rows = new SnapshotPlayer[SnapshotCodec.MAX_PLAYERS];
@@ -61,6 +61,7 @@ internal static class AnimationProtocolTests
         RequireInvalid(() => AnimatedSnapshotCodec.Decode(body), "Angles outside one signed half turn");
         var mismatched = new AnimatedWorldSnapshot(new WorldSnapshot(ROOM_ID, 3, [rows[0]]), 300_000, [animation[1]]);
         RequireInvalid(() => AnimatedSnapshotCodec.Encode(mismatched), "Position and pose roster order must match");
+        VerifyCombatWire(snapshot.Positions);
         VerifyGaitWire(snapshot.Positions);
         VerifyAimWire(snapshot.Positions);
         VerifyShotWire();
@@ -137,6 +138,20 @@ internal static class AnimationProtocolTests
         BinaryPrimitives.WriteInt16BigEndian(payload.AsSpan(payload.Length - 2), -9_001);
         RequireInvalid(() => GaitSnapshotCodec.Decode(payload, true), "Out-of-range pitch rejected on receive");
         Console.WriteLine("PASS atomic camera and movement input, maximum aim roster, angle limits and legacy framing");
+    }
+
+    private static void VerifyCombatWire(WorldSnapshot positions)
+    {
+        var rows = positions.Players.Select(p => new GaitPlayer(p.PlayerId, 0, false, 0, default, 75, 3)).ToArray();
+        byte[] frame = GaitSnapshotCodec.EncodeCombat(new GaitWorldSnapshot(positions, 1, rows));
+        Require(frame.Length == PacketCodec.HEADER_SIZE + GaitSnapshotCodec.MAX_COMBAT_PAYLOAD_LENGTH, "Maximum combat frame length");
+        new PacketReader().Feed(frame, (type, payload) =>
+        {
+            GaitPlayer last = GaitSnapshotCodec.DecodeCombat(payload).Players[^1];
+            Require(type == MessageType.CombatWorldSnapshot && last.Health == 75 && last.Life == 3, "Combat wire round trip");
+            payload[^5] = 101;
+            RequireInvalid(() => GaitSnapshotCodec.DecodeCombat(payload), "Out-of-range health rejected");
+        });
     }
 
     private static void VerifyShotWire()
@@ -302,7 +317,9 @@ internal static class AnimationProtocolTests
         async Task Subscribe(ConnectionTestClient client, int roomId)
         {
             await client.ConnectAsync("127.0.0.1", port, token);
-            Require((await client.JoinShootingRoomAsync(roomId, token)).Result == RoomJoinResult.Success, "Shot observer admission");
+            JoinRoomResponse response = client == observer ? await client.JoinCombatRoomAsync(roomId, token) :
+                await client.JoinShootingRoomAsync(roomId, token);
+            Require(response.Result == RoomJoinResult.Success, "Shot observer admission");
         }
 
         await Subscribe(shooter, ROOM_ID);

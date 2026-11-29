@@ -14,9 +14,80 @@ internal static class AnimationWorldTests
 
     internal static void Run()
     {
+        VerifyCombatLifecycle();
         VerifyWorldSnapshots();
         VerifyBlockedWalking();
         Console.WriteLine("PASS server animation: opt-in and legacy snapshots, movement/idle, phase, time, OBBs, wall and departure");
+    }
+
+    private static void VerifyCombatLifecycle()
+    {
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider());
+        GameWorld world = rooms.GetWorlds()[0];
+        var shooter = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var victim = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            JoinAck attacker = Join(shooter, world, SnapshotMode.Positions);
+            JoinAck target = Join(victim, world, SnapshotMode.Combat);
+            PlayerState VictimState() => world.GetPlayers().Single(player => player.PlayerId == target.PlayerId);
+            var direction = Vector3.Normalize(new Vector3(target.X - attacker.X, 0, target.Z - attacker.Z));
+            var ray = new CameraRay(Vector3.UnitY, direction);
+            for (int hit = 1; hit <= 4; hit++)
+            {
+                shooter.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(ray)));
+                world.Tick(TICK_SECONDS);
+                Require(VictimState().Health == 100 - hit * 25, "Each accepted hit takes 25 HP exactly once");
+            }
+
+            var bones = new AnimationBonePose[AnimationRig.BONE_COUNT];
+            Require(!world.TryGetPlayerAnimationPose(target.PlayerId, bones), "Dead players have no hitboxes");
+            GaitWorldSnapshot dead = ReadLatestCombat(victim);
+            Require(dead.Players.Single(p => p.PlayerId == target.PlayerId).Health == 0, "Death reaches the combat roster");
+            Vector3 deathPosition = VictimState().Position;
+            shooter.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(ray)));
+            victim.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(new CameraRay(Vector3.UnitY, -direction))));
+            victim.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeJump()));
+            SendMovement(victim, 0, 1, 0);
+            Tick(world, 149);
+            Require(VictimState().Health == 0 && VictimState().Position == deathPosition &&
+                world.GetPlayers().Single(p => p.PlayerId == attacker.PlayerId).Health == GaitPlayer.MAX_HEALTH,
+                "Before five seconds the dead player cannot move, jump, shoot or take another hit");
+
+            SendMovement(victim, 1, 0, 1);
+            victim.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeJump()));
+            world.Tick(TICK_SECONDS);
+            PlayerState revived = VictimState();
+            Require(revived.Health == GaitPlayer.MAX_HEALTH && revived.Position == Vector3.Zero && revived.Life == 1 &&
+                world.TryGetPlayerAnimationPose(target.PlayerId, bones), "Exactly five seconds restores the same player at world origin");
+            GaitWorldSnapshot snapshot = ReadLatestCombat(victim);
+            int index = snapshot.Players.ToList().FindIndex(p => p.PlayerId == target.PlayerId);
+            Require(snapshot.Players[index].Health == revived.Health && snapshot.Players[index].Life == revived.Life &&
+                snapshot.Positions.Players[index].X == 0 && snapshot.Positions.Players[index].Y == 0 &&
+                snapshot.Positions.Players[index].Z == 0, "The respawn frame pairs the origin with the new full-health life");
+            Console.WriteLine("PASS combat: hit damage, death, disabled actions, five-second origin respawn and replicated health");
+        }
+        finally
+        {
+            shooter.FinishAndReleaseAll();
+            victim.FinishAndReleaseAll();
+            world.Shutdown();
+        }
+    }
+
+    private static GaitWorldSnapshot ReadLatestCombat(EmbeddedChannel channel)
+    {
+        GaitWorldSnapshot? latest = null;
+        while (channel.ReadOutbound<IByteBuffer>() is { } buffer)
+        {
+            byte[] frame = CopyFrame(buffer);
+            if (frame[2] == (byte)MessageType.CombatWorldSnapshot)
+            {
+                latest = GaitSnapshotCodec.DecodeCombat(frame[PacketCodec.HEADER_SIZE..]);
+            }
+        }
+        return latest ?? throw new InvalidOperationException("Missing combat snapshot.");
     }
 
     private static void VerifyWorldSnapshots()

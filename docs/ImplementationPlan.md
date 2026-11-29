@@ -280,3 +280,7 @@ Implemented for review. Space requests one grounded jump to player height. Left 
 
 - The primary AWS entry point is `start-aws-test.ps1`. It handles Windows CLI setup and interactive sign-in, provisions an isolated stack, runs local bots and collects results before cleanup. A new project configuration selects a Seoul `t3.small` for the two-bot smoke scenario. IAM Identity Center onboarding is available with `-Sso`. Both bots completed the live Seoul EC2 smoke run on 2026-11-28, and its server CSV, logs and reports were collected.
 - Interactive sign-in suppresses AWS CLI's optional agent setup. A personal login that returns 255 continues only after STS verifies the intended test profile.
+
+## Damage and respawn
+
+Implemented for review. Player hits reduce health by 25. At zero health the server disables the player for five simulation seconds and then respawns the same ID at the origin. Unity receives health and life numbers in mode 5.

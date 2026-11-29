@@ -160,8 +160,8 @@ internal static class SnapshotTests
             Vector3 head = target + Vector3.UnitY * 1.64f;
             Vector3 throughShooter = Vector3.Normalize(target - Foot(0));
             ExpectHit(Fire(head - throughShooter * 4, throughShooter), admissions[1].PlayerId, "Head");
-            ExpectHit(Fire(target + new Vector3(0, 1.2f, -0.8f), Vector3.UnitZ), admissions[1].PlayerId, "Body");
-            ExpectHit(Fire(target + new Vector3(0.108f, 0.6f, -0.8f), Vector3.UnitZ), admissions[1].PlayerId, "Body");
+            ExpectHit(Fire(Foot(2) + new Vector3(0, 1.2f, -0.8f), Vector3.UnitZ), admissions[2].PlayerId, "Body");
+            ExpectHit(Fire(Foot(2) + new Vector3(0.108f, 0.6f, -0.8f), Vector3.UnitZ), admissions[2].PlayerId, "Body");
 
             // An upward ray starts inside the movement hull, next to the head.
             Require(Fire(head + new Vector3(0.25f, 0, 0), Vector3.UnitY) == "Raycast miss",

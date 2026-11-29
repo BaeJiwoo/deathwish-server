@@ -194,6 +194,10 @@ public sealed class ConnectionTestClient : IDisposable
     public Task<JoinRoomResponse> JoinShootingRoomAsync(int roomId, CancellationToken cancellationToken) =>
         JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.AimedGaitWithShots), cancellationToken);
 
+    /// <summary>Requests authoritative health, life numbers, aimed gait and remote shots.</summary>
+    public Task<JoinRoomResponse> JoinCombatRoomAsync(int roomId, CancellationToken cancellationToken) =>
+        JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.Combat), cancellationToken);
+
     private Task<JoinRoomResponse> JoinAsync(JoinRoomRequest request, CancellationToken cancellationToken)
     {
         byte[] payload = PacketCodec.EncodeJoinRoomRequest(request);
@@ -325,7 +329,7 @@ public sealed class ConnectionTestClient : IDisposable
                     {
                         if (type == MessageType.ShotFired)
                         {
-                            if (_snapshotMode != SnapshotMode.AimedGaitWithShots || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            if (_snapshotMode is not (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat) || _admission.Task.Status != TaskStatus.RanToCompletion)
                             {
                                 throw new InvalidDataException("Unexpected shot event before admission or for this connection mode.");
                             }
@@ -348,7 +352,8 @@ public sealed class ConnectionTestClient : IDisposable
                             return;
                         }
                         if (type == MessageType.WorldSnapshot || type == MessageType.AnimatedWorldSnapshot ||
-                            type == MessageType.GaitWorldSnapshot || type == MessageType.AimedGaitWorldSnapshot)
+                            type == MessageType.GaitWorldSnapshot || type == MessageType.AimedGaitWorldSnapshot ||
+                            type == MessageType.CombatWorldSnapshot)
                         {
                             ReceiveSnapshot(type, payload);
                             return;
@@ -397,6 +402,7 @@ public sealed class ConnectionTestClient : IDisposable
     {
         MessageType expected = _snapshotMode switch
         {
+            SnapshotMode.Combat => MessageType.CombatWorldSnapshot,
             SnapshotMode.Gait => MessageType.GaitWorldSnapshot,
             SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => MessageType.AimedGaitWorldSnapshot,
             SnapshotMode.BonePoses => MessageType.AnimatedWorldSnapshot,
@@ -410,6 +416,7 @@ public sealed class ConnectionTestClient : IDisposable
         AnimatedWorldSnapshot? animation = type == MessageType.AnimatedWorldSnapshot ? AnimatedSnapshotCodec.Decode(payload) : null;
         GaitWorldSnapshot? gait = type switch
         {
+            MessageType.CombatWorldSnapshot => GaitSnapshotCodec.DecodeCombat(payload),
             MessageType.GaitWorldSnapshot => GaitSnapshotCodec.Decode(payload),
             MessageType.AimedGaitWorldSnapshot => GaitSnapshotCodec.Decode(payload, true),
             _ => null

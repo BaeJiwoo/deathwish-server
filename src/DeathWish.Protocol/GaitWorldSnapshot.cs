@@ -9,6 +9,9 @@ public readonly struct GaitPlayer
 {
     public const int PHASE_UNITS_PER_CYCLE = 1 << 16;
 
+    public const byte MAX_HEALTH = 100;
+    public byte Health { get; }
+    public uint Life { get; }
     public long PlayerId { get; }
     public short YawCentidegrees { get; }
     public AimAngles Aim { get; }
@@ -22,7 +25,18 @@ public readonly struct GaitPlayer
     }
 
     public GaitPlayer(long playerId, short yawCentidegrees, bool isWalking, uint cyclePhase, AimAngles aim)
+        : this(playerId, yawCentidegrees, isWalking, cyclePhase, aim, MAX_HEALTH, 0)
     {
+    }
+
+    public GaitPlayer(long playerId, short yawCentidegrees, bool isWalking, uint cyclePhase, AimAngles aim, byte health, uint life)
+    {
+        if (health > MAX_HEALTH)
+        {
+            throw new InvalidDataException("Health exceeds the player maximum.");
+        }
+        Health = health;
+        Life = life;
         Aim = aim;
         PlayerId = playerId;
         YawCentidegrees = yawCentidegrees;
@@ -54,10 +68,20 @@ public static class GaitSnapshotCodec
 
     public const int MAX_AIMED_PAYLOAD_LENGTH = MAX_PAYLOAD_LENGTH + SnapshotCodec.MAX_PLAYERS * AimAngles.WIRE_SIZE;
 
+    private const int COMBAT_SIZE = sizeof(byte) + sizeof(uint);
+    public const int MAX_COMBAT_PAYLOAD_LENGTH = MAX_AIMED_PAYLOAD_LENGTH + SnapshotCodec.MAX_PLAYERS * COMBAT_SIZE;
+
     public static byte[] Encode(GaitWorldSnapshot snapshot) => Encode(snapshot, false);
 
-    public static byte[] Encode(GaitWorldSnapshot snapshot, bool includesAim)
+    public static byte[] Encode(GaitWorldSnapshot snapshot, bool includesAim) =>
+        Encode(snapshot, includesAim ? MessageType.AimedGaitWorldSnapshot : MessageType.GaitWorldSnapshot);
+
+    public static byte[] EncodeCombat(GaitWorldSnapshot snapshot) => Encode(snapshot, MessageType.CombatWorldSnapshot);
+
+    private static byte[] Encode(GaitWorldSnapshot snapshot, MessageType type)
     {
+        bool includesAim = type != MessageType.GaitWorldSnapshot;
+        bool includesHealth = type == MessageType.CombatWorldSnapshot;
         SnapshotCodec.Validate(snapshot.Positions);
         int count = snapshot.Positions.Players.Count;
         if (snapshot.ServerTimeMicroseconds <= 0 || count != snapshot.Players.Count)
@@ -65,11 +89,11 @@ public static class GaitSnapshotCodec
             throw new InvalidDataException("Invalid gait snapshot metadata.");
         }
         int positionSize = SnapshotCodec.HEADER_SIZE + count * SnapshotCodec.PLAYER_SIZE;
-        int playerSize = includesAim ? PLAYER_SIZE + AimAngles.WIRE_SIZE : PLAYER_SIZE;
+        int playerSize = PLAYER_SIZE + (includesAim ? AimAngles.WIRE_SIZE : 0) + (includesHealth ? COMBAT_SIZE : 0);
         int payloadSize = positionSize + sizeof(long) + count * playerSize;
         var frame = new byte[PacketCodec.HEADER_SIZE + payloadSize];
         BinaryPrimitives.WriteUInt16BigEndian(frame, checked((ushort)payloadSize));
-        frame[2] = (byte)(includesAim ? MessageType.AimedGaitWorldSnapshot : MessageType.GaitWorldSnapshot);
+        frame[2] = (byte)type;
 
         Span<byte> payload = frame.AsSpan(PacketCodec.HEADER_SIZE);
         SnapshotCodec.WritePayload(payload.Slice(0, positionSize), snapshot.Positions);
@@ -90,6 +114,11 @@ public static class GaitSnapshotCodec
             {
                 gait.Aim.Write(records.Slice(PLAYER_SIZE));
             }
+            if (includesHealth)
+            {
+                records[PLAYER_SIZE + AimAngles.WIRE_SIZE] = gait.Health;
+                BinaryPrimitives.WriteUInt32BigEndian(records.Slice(PLAYER_SIZE + AimAngles.WIRE_SIZE + sizeof(byte)), gait.Life);
+            }
             records = records.Slice(playerSize);
         }
         return frame;
@@ -97,15 +126,22 @@ public static class GaitSnapshotCodec
 
     public static GaitWorldSnapshot Decode(byte[] payload) => Decode(payload, false);
 
-    public static GaitWorldSnapshot Decode(byte[] payload, bool includesAim)
+    public static GaitWorldSnapshot Decode(byte[] payload, bool includesAim) =>
+        Decode(payload, includesAim ? MessageType.AimedGaitWorldSnapshot : MessageType.GaitWorldSnapshot);
+
+    public static GaitWorldSnapshot DecodeCombat(byte[] payload) => Decode(payload, MessageType.CombatWorldSnapshot);
+
+    private static GaitWorldSnapshot Decode(byte[] payload, MessageType type)
     {
+        bool includesAim = type != MessageType.GaitWorldSnapshot;
+        bool includesHealth = type == MessageType.CombatWorldSnapshot;
         if (payload.Length < SnapshotCodec.HEADER_SIZE + sizeof(long))
         {
             throw new InvalidDataException("Incomplete gait snapshot header.");
         }
         int count = SnapshotCodec.ReadPlayerCount(payload);
         int positionSize = SnapshotCodec.HEADER_SIZE + count * SnapshotCodec.PLAYER_SIZE;
-        int playerSize = includesAim ? PLAYER_SIZE + AimAngles.WIRE_SIZE : PLAYER_SIZE;
+        int playerSize = PLAYER_SIZE + (includesAim ? AimAngles.WIRE_SIZE : 0) + (includesHealth ? COMBAT_SIZE : 0);
         if (count > SnapshotCodec.MAX_PLAYERS || payload.Length != positionSize + sizeof(long) + count * playerSize)
         {
             throw new InvalidDataException("Invalid gait snapshot length.");
@@ -129,7 +165,9 @@ public static class GaitSnapshotCodec
             }
             uint phase = BinaryPrimitives.ReadUInt32BigEndian(records.Slice(sizeof(short) + sizeof(byte)));
             AimAngles aim = includesAim ? AimAngles.Read(records.Slice(PLAYER_SIZE)) : new AimAngles(yaw, 0);
-            players[index] = new GaitPlayer(positions.Players[index].PlayerId, yaw, walking == 1, phase, aim);
+            byte health = includesHealth ? records[PLAYER_SIZE + AimAngles.WIRE_SIZE] : GaitPlayer.MAX_HEALTH;
+            uint life = includesHealth ? BinaryPrimitives.ReadUInt32BigEndian(records.Slice(PLAYER_SIZE + AimAngles.WIRE_SIZE + sizeof(byte))) : 0;
+            players[index] = new GaitPlayer(positions.Players[index].PlayerId, yaw, walking == 1, phase, aim, health, life);
             records = records.Slice(playerSize);
         }
         return new GaitWorldSnapshot(positions, time, players);
