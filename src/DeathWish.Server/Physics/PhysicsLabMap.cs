@@ -10,8 +10,11 @@ internal static class PhysicsLabMap
 
     internal static IReadOnlyList<Collider> LoadColliders()
     {
-        using Stream stream = typeof(PhysicsLabMap).Assembly.GetManifestResourceStream(RESOURCE_NAME)
-            ?? throw new InvalidDataException($"Missing embedded map {RESOURCE_NAME}.");
+        string? resourcePath = Environment.GetEnvironmentVariable("DEATHWISH_MAP_PATH");
+        using Stream stream = string.IsNullOrWhiteSpace(resourcePath)
+            ? typeof(PhysicsLabMap).Assembly.GetManifestResourceStream(RESOURCE_NAME)
+                ?? throw new InvalidDataException($"Missing embedded map {RESOURCE_NAME}.")
+            : File.OpenRead(resourcePath);
         using JsonDocument document = JsonDocument.Parse(stream);
         JsonElement map = document.RootElement;
         bool isSupported = map.GetProperty("version").GetInt32() == 1 &&

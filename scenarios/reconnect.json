@@ -1,0 +1,18 @@
+{
+  "name": "reconnect",
+  "seed": 42,
+  "botCount": 10,
+  "roomIds": [
+    2
+  ],
+  "connectIntervalMs": 200,
+  "inputRateHz": 30,
+  "phases": [
+    {
+      "name": "churn",
+      "durationSeconds": 30,
+      "behavior": "reconnect",
+      "reconnectIntervalMs": 2000
+    }
+  ]
+}

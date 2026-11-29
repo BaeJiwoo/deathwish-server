@@ -3,3 +3,9 @@
 .env
 .env.*
 !.env.example
+.local/
+test-results/
+infra/ec2/config.json
+/maps/input/*
+!/maps/input/.gitkeep
+/maps/generated/

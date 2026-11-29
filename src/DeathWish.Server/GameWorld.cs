@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Diagnostics;
 using BepuPhysics;
 using DeathWish.Protocol;
 using DeathWish.Server.Physics;
@@ -103,6 +104,13 @@ public sealed class GameWorld
     /// <summary>Runs one synchronous update using a finite, positive delta in seconds. Only the owning world loop may call this method.</summary>
     internal void Tick(float deltaTimeSeconds)
     {
+        WorldStageTimes unused = default;
+        Tick(deltaTimeSeconds, false, ref unused);
+    }
+
+    /// <summary>Runs on the world loop. Adds timings to the caller's private accumulator when sampling is enabled.</summary>
+    internal void Tick(float deltaTimeSeconds, bool isTimingEnabled, ref WorldStageTimes stageTimes)
+    {
         if (!float.IsFinite(deltaTimeSeconds) || deltaTimeSeconds <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(deltaTimeSeconds));
@@ -112,6 +120,7 @@ public sealed class GameWorld
             throw new InvalidOperationException("The world has stopped.");
         }
         long completedTick = checked(_currentTick + 1);
+        long stageStarted = isTimingEnabled ? Stopwatch.GetTimestamp() : 0;
 
         bool changed = false;
         for (int count = 0; count < _maxCommandsPerTick && Commands.TryDequeue(out WorldCommand command); count++)
@@ -147,8 +156,18 @@ public sealed class GameWorld
         }
 
         // Lifecycle commands run first; movement never adds commands to the bounded Join/Leave queue.
+        if (isTimingEnabled)
+        {
+            long simulationStarted = Stopwatch.GetTimestamp();
+            stageTimes.LifecycleTicks += simulationStarted - stageStarted;
+            stageStarted = simulationStarted;
+        }
         _simulationTimeSeconds += deltaTimeSeconds;
-        changed |= StepPhysics(deltaTimeSeconds);
+        changed |= StepPhysics(deltaTimeSeconds, isTimingEnabled, ref stageTimes);
+        if (isTimingEnabled)
+        {
+            stageTimes.SimulationTicks += Stopwatch.GetTimestamp() - stageStarted;
+        }
         if (changed)
         {
             Volatile.Write(ref _publishedPlayers, _players.Values.Select(player => player.State).ToArray());
@@ -158,7 +177,15 @@ public sealed class GameWorld
         if (_snapshotElapsedSeconds >= SNAPSHOT_INTERVAL_SECONDS)
         {
             _snapshotElapsedSeconds %= SNAPSHOT_INTERVAL_SECONDS;
-            BroadcastSnapshot(completedTick);
+            if (_players.Count > 0)
+            {
+                stageStarted = isTimingEnabled ? Stopwatch.GetTimestamp() : 0;
+                BroadcastSnapshot(completedTick);
+                if (isTimingEnabled)
+                {
+                    stageTimes.SnapshotTicks += Stopwatch.GetTimestamp() - stageStarted;
+                }
+            }
         }
 
         // Publish completion after simulation work; readers do not acquire ownership of world state.
@@ -275,7 +302,7 @@ public sealed class GameWorld
         return AnimatedSnapshotCodec.Encode(new AnimatedWorldSnapshot(positions, timeMicroseconds, poses));
     }
 
-    private bool StepPhysics(float deltaTimeSeconds)
+    private bool StepPhysics(float deltaTimeSeconds, bool isTimingEnabled, ref WorldStageTimes stageTimes)
     {
         if (_physics is null || _players.Count == 0)
         {
@@ -313,7 +340,12 @@ public sealed class GameWorld
             }
         }
 
+        long physicsStarted = isTimingEnabled ? Stopwatch.GetTimestamp() : 0;
         _physics.Step(deltaTimeSeconds);
+        if (isTimingEnabled)
+        {
+            stageTimes.PhysicsTicks += Stopwatch.GetTimestamp() - physicsStarted;
+        }
         bool changed = false;
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {

@@ -6,6 +6,7 @@ internal sealed class WorldLoop
 
     private readonly GameWorld[] _worlds;
     private readonly TimeProvider _timeProvider;
+    private readonly bool _isStageTimingEnabled;
     private readonly object _statisticsSync = new();
     private WorldLoopStatistics _statistics;
     private int _started;
@@ -13,7 +14,7 @@ internal sealed class WorldLoop
     internal int TickRate { get; }
     internal float FixedDeltaTime { get; }
 
-    internal WorldLoop(IReadOnlyList<GameWorld> worlds, int tickRate, TimeProvider? timeProvider = null)
+    internal WorldLoop(IReadOnlyList<GameWorld> worlds, int tickRate, TimeProvider? timeProvider = null, bool isStageTimingEnabled = false)
     {
         ArgumentNullException.ThrowIfNull(worlds);
         if (tickRate < 1) throw new ArgumentOutOfRangeException(nameof(tickRate));
@@ -27,6 +28,7 @@ internal sealed class WorldLoop
         TickRate = tickRate;
         FixedDeltaTime = 1f / tickRate;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _isStageTimingEnabled = isStageTimingEnabled;
     }
 
     internal WorldLoopStatistics GetStatistics()
@@ -55,6 +57,7 @@ internal sealed class WorldLoop
         long frequency = _timeProvider.TimestampFrequency;
         long nextTick = 1;
         long droppedTicks = 0;
+        WorldStageTimes stageTimes = default;
         while (!cancellationToken.IsCancellationRequested)
         {
             // Compare rational deadlines without rounding the period or accumulating floating-point drift.
@@ -72,7 +75,10 @@ internal sealed class WorldLoop
 
                 long started = _timeProvider.GetTimestamp();
                 // Once started, finish every room before honoring cancellation.
-                foreach (GameWorld world in _worlds) world.Tick(FixedDeltaTime);
+                foreach (GameWorld world in _worlds)
+                {
+                    world.Tick(FixedDeltaTime, _isStageTimingEnabled, ref stageTimes);
+                }
                 long finished = _timeProvider.GetTimestamp();
                 TimeSpan duration = _timeProvider.GetElapsedTime(started, finished);
                 lock (_statisticsSync)
@@ -82,6 +88,7 @@ internal sealed class WorldLoop
                         CompletedTickCount = _statistics.CompletedTickCount + 1,
                         OverrunCount = _statistics.OverrunCount + ((Int128)(finished - started) * TickRate > frequency ? 1 : 0),
                         LastTickDuration = duration,
+                        StageTimes = stageTimes,
                         MaxTickDuration = duration > _statistics.MaxTickDuration ? duration : _statistics.MaxTickDuration
                     };
                 }

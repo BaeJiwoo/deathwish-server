@@ -51,6 +51,19 @@ public sealed class ConnectionTestClient : IDisposable
     private WorldSnapshot? _latestSnapshot;
     private AnimatedWorldSnapshot? _latestAnimatedSnapshot;
     private GaitWorldSnapshot? _latestGaitSnapshot;
+    private long _snapshotCount;
+    private long _lastSnapshotTimestamp;
+    private double _lastSnapshotIntervalMs;
+    private double _maxSnapshotIntervalMs;
+
+    /// <summary>Returns per-connection receive statistics under the receive lock. The first snapshot has no interval.</summary>
+    public (long Count, double LastIntervalMs, double MaxIntervalMs) GetSnapshotStatistics()
+    {
+        lock (_sync)
+        {
+            return (_snapshotCount, _lastSnapshotIntervalMs, _maxSnapshotIntervalMs);
+        }
+    }
 
     /// <summary>Returns the latest immutable full snapshot, or null before the first snapshot. Safe to read from the UI thread.</summary>
     public WorldSnapshot? LatestSnapshot
@@ -417,6 +430,14 @@ public sealed class ConnectionTestClient : IDisposable
             if (player.PlayerId == admission.PlayerId)
             {
                 _latestSnapshot = snapshot;
+                long timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (_snapshotCount > 0)
+                {
+                    _lastSnapshotIntervalMs = (timestamp - _lastSnapshotTimestamp) * 1000d / System.Diagnostics.Stopwatch.Frequency;
+                    _maxSnapshotIntervalMs = Math.Max(_maxSnapshotIntervalMs, _lastSnapshotIntervalMs);
+                }
+                _lastSnapshotTimestamp = timestamp;
+                _snapshotCount++;
                 _latestAnimatedSnapshot = animation;
                 _latestGaitSnapshot = gait;
                 return;

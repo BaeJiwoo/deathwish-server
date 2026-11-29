@@ -1,0 +1,24 @@
+{
+  "name": "movement",
+  "seed": 42,
+  "botCount": 10,
+  "roomIds": [
+    2
+  ],
+  "connectIntervalMs": 200,
+  "inputRateHz": 30,
+  "phases": [
+    {
+      "name": "warmup",
+      "durationSeconds": 10,
+      "behavior": "idle"
+    },
+    {
+      "name": "move-jump",
+      "durationSeconds": 60,
+      "behavior": "wander",
+      "changeDirectionEveryMs": 1500,
+      "jumpIntervalMs": 3000
+    }
+  ]
+}

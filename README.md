@@ -1,5 +1,31 @@
 # DeathWish
 
+## 개발 도구
+
+| 기능 | 어디서 시작하나 | 기능을 수정할 때 보는 문서 |
+| --- | --- | --- |
+| 부하 테스트 | 로컬은 `start-local-test.ps1`, EC2는 `start-aws-test.ps1` | [시나리오 → 봇 → 서버 계측 → 보고서](features/load-testing/README.md) |
+| 사용자 맵 리소스 생성 | `maps/input/`에 .blend를 넣고 `python features/map-generation/build_maps.py` 실행 | [원본 → JSON 리소스 → 서버와 Unity](features/map-generation/README.md) |
+
+## AWS에서 테스트하기
+
+`deathwish-server` 폴더에서 Windows PowerShell 5.1 또는 PowerShell 7을 열고 실행하세요.
+
+```powershell
+.\start-aws-test.ps1
+```
+
+AWS CLI가 없으면 설치 창이 열립니다. 유효한 AWS 인증이 없으면 기본 브라우저에서 테스트 계정으로 로그인하세요. 조직의 IAM Identity Center(SSO)를 이 PC에 처음 설정한다면 `.\start-aws-test.ps1 -Sso`로 시작하세요. 설치·로그인을 마치면 서버를 Release로 빌드해 EC2에 배포하고, 내 PC의 봇 2개로 이동·점프·사격·재접속을 테스트합니다. 새 설정의 기본 리전은 서울입니다.
+
+각 실행의 PNG와 HTML은 `test-results/batch-*/run-*/report/`에 저장합니다. 모든 회차의 서버 결과를 내려받으면 기본적으로 테스트 스택을 삭제합니다. EC2 사용료가 발생하며, 수집 실패로 스택이 남은 경우에는 복구 후 정리해야 합니다.
+
+```powershell
+# 전투 시나리오를 같은 EC2에서 세 번 실행
+.\start-aws-test.ps1 -Scenarios .\scenarios\combat.json -Repeat 3
+```
+
+계정 권한, 결과 확인, 실패 복구 방법은 [테스트 실행 가이드](docs/TestQuickStart.md)에 있습니다. [EC2 설정과 시나리오 명세](infra/ec2/README.md) · [보고서 읽는 법](docs/LoadTestReports.md)
+
 **Server-Authoritative 방식의 FPS 데스매치 게임 서버 개발 프로젝트입니다.**
 
 이 저장소에서는 C# 게임 서버를 개발합니다. Unity PC 클라이언트([BaeJiwoo/deathwish-client](https://github.com/BaeJiwoo/deathwish-client))는 별도 저장소에서 개발하며, 바이너리 패킷 명세에 따라 서버와 통신합니다.

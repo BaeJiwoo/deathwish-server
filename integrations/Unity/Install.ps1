@@ -53,7 +53,14 @@ Copy-Item -LiteralPath (Join-Path $repo 'maps/PhysicsLab/PhysicsLab.json') -Dest
 foreach ($file in @('SyncTestWorld.shader', 'SyncTestWorld.shader.meta', 'ShotFeedback.shader', 'ShotFeedback.shader.meta',
     'ShooterAimPose.json', 'ShooterAimPose.json.meta', 'CharacterMatte.mat', 'CharacterMatte.mat.meta',
     'HeldRifle.prefab', 'HeldRifle.prefab.meta', 'HeldRifleArt.meta',
-    'ShooterWalk.anim', 'ShooterWalk.anim.meta', 'ShooterStand.anim', 'ShooterStand.anim.meta')) {
+    'ShooterWalk.anim', 'ShooterWalk.anim.meta', 'ShooterStand.anim', 'ShooterStand.anim.meta',
+    'ShooterWalkForwardRight.anim', 'ShooterWalkForwardRight.anim.meta',
+    'ShooterWalkRight.anim', 'ShooterWalkRight.anim.meta',
+    'ShooterWalkBackwardRight.anim', 'ShooterWalkBackwardRight.anim.meta',
+    'ShooterWalkBackward.anim', 'ShooterWalkBackward.anim.meta',
+    'ShooterWalkBackwardLeft.anim', 'ShooterWalkBackwardLeft.anim.meta',
+    'ShooterWalkLeft.anim', 'ShooterWalkLeft.anim.meta',
+    'ShooterWalkForwardLeft.anim', 'ShooterWalkForwardLeft.anim.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Resources/$file") -Destination (Join-Path $destination 'Resources') -Force
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/HeldRifleArt') -Destination (Join-Path $destination 'Resources') -Recurse -Force

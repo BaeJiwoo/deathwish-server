@@ -13,7 +13,7 @@ RESOURCES = SERVER / "integrations/Unity/Resources"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--unity-editor", required=True, type=Path, help="Unity 6000.3.11f1 editor executable")
-    parser.add_argument("--assets", default=SERVER.parent / "deathwish-assets", type=Path)
+    parser.add_argument("--assets", default=SERVER.parent / "deathwish-asset", type=Path)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="deathwish-bake-walk-") as temp:
@@ -27,7 +27,8 @@ def main():
         shutil.copyfile(SERVER / "tools/animation/unity/BakeShooterLocomotion.cs", assets / "Editor/BakeShooterLocomotion.cs")
         shutil.copyfile(args.assets / "Characters/bob_rigged.fbx", assets / "bob_rigged.fbx")
         with ZipFile(args.assets / "Animations/ShooterPack.zip") as pack:
-            pack.extract("walk forward.fbx", assets)
+            for direction in ("forward", "forward right", "right", "backward right", "backward", "backward left", "left", "forward left"):
+                pack.extract(f"walk {direction}.fbx", assets)
         result = subprocess.run([str(args.unity_editor.resolve()), "-batchmode", "-nographics", "-quit", "-projectPath",
                                  str(project), "-executeMethod", "BakeShooterLocomotion.Run", "-logFile", str(project / "bake.log")])
         log_path = project / "bake.log"
@@ -35,8 +36,8 @@ def main():
         if result.returncode:
             print(log[-12000:])
             raise SystemExit(result.returncode)
-        print(next(line for line in log.splitlines() if line.startswith("Walk verified")))
-        for name in ("ShooterStand.anim", "ShooterWalk.anim"):
+        print("\n".join(line for line in log.splitlines() if line.startswith("Walk verified")))
+        for name in ("ShooterStand.anim", "ShooterWalk.anim", "ShooterWalkForwardRight.anim", "ShooterWalkRight.anim", "ShooterWalkBackwardRight.anim", "ShooterWalkBackward.anim", "ShooterWalkBackwardLeft.anim", "ShooterWalkLeft.anim", "ShooterWalkForwardLeft.anim"):
             generated = (assets / name).read_bytes()
             if args.check:
                 if generated != (RESOURCES / name).read_bytes():

@@ -160,6 +160,9 @@ namespace DeathWish.Client
     {
         private const string MODEL_RESOURCE = "bob_rigged";
         private const float PELVIS_HEIGHT_METERS = 0.9514f;
+        private const float HALF_TURN_DEGREES = 180f;
+        private const float BACKWARD_THRESHOLD_DEGREES = 90f;
+        private const float MAX_HIP_TWIST_DEGREES = 75f;
         private const float CENTIDEGREES_PER_DEGREE = 100f;
         private readonly Transform _root;
         private readonly Transform[] _fallbackBones;
@@ -220,8 +223,6 @@ namespace DeathWish.Client
         internal void Apply(GaitPlayer previous, GaitPlayer next, float fraction, double serverTimeSeconds,
             float aimYawDegrees, float aimPitchDegrees, double shotAgeSeconds)
         {
-            _root.rotation = Quaternion.Euler(0f, aimYawDegrees, 0f);
-
             // Subtract before converting to float so the counter can wrap or cross multiple cycles.
             uint advance = unchecked(next.CyclePhase - previous.CyclePhase);
             const int UNITS = GaitPlayer.PHASE_UNITS_PER_CYCLE;
@@ -229,20 +230,35 @@ namespace DeathWish.Client
             double phase = phaseUnits % UNITS / UNITS;
             float walkWeight = Mathf.Lerp(previous.IsWalking ? 1f : 0f, next.IsWalking ? 1f : 0f, fraction);
 
+            float movementYawDegrees = Mathf.LerpAngle(previous.YawCentidegrees / CENTIDEGREES_PER_DEGREE,
+                next.YawCentidegrees / CENTIDEGREES_PER_DEGREE, fraction);
+            float relativeYawDegrees = Mathf.DeltaAngle(aimYawDegrees, movementYawDegrees);
+            // Directional clips already contain the leg orientation relative to the aiming body.
+            _root.rotation = Quaternion.Euler(0f, aimYawDegrees, 0f);
+
             if (_gaitAnimator != null)
             {
-                _gaitAnimator.Sample(phase, walkWeight);
+                _gaitAnimator.Sample(phase, walkWeight, relativeYawDegrees);
                 _aim?.Apply(serverTimeSeconds, Quaternion.Euler(aimPitchDegrees, aimYawDegrees, 0f), shotAgeSeconds);
                 return;
             }
 
+            bool isBackward = Mathf.Abs(relativeYawDegrees) > BACKWARD_THRESHOLD_DEGREES;
+            float fallbackYawDegrees = isBackward
+                ? Mathf.DeltaAngle(aimYawDegrees, movementYawDegrees + HALF_TURN_DEGREES) : relativeYawDegrees;
+            _root.rotation = Quaternion.Euler(0f, aimYawDegrees + walkWeight * Mathf.Clamp(fallbackYawDegrees,
+                -MAX_HIP_TWIST_DEGREES, MAX_HIP_TWIST_DEGREES), 0f);
+            if (isBackward)
+            {
+                phase = (1d - phase) % 1d;
+            }
             AnimationRig.SampleWalk(phase * AnimationRig.WALK_DURATION_SECONDS, walkWeight > 0f, _fallbackPitches);
             for (int index = 0; index < _fallbackBones.Length; index++)
             {
                 float pitch = walkWeight * _fallbackPitches[index] / CENTIDEGREES_PER_DEGREE;
                 _fallbackBones[index].localRotation = Quaternion.Euler(pitch, 0f, 0f);
             }
-            _fallbackTorso.localRotation *= Quaternion.Euler(aimPitchDegrees, 0f, 0f);
+            _fallbackTorso.rotation = Quaternion.Euler(aimPitchDegrees, aimYawDegrees, 0f);
         }
 
         private static Transform[] CreateBoxRig(Transform feet, Mesh boxMesh, Material material)

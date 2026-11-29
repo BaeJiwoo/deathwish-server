@@ -253,3 +253,13 @@ Unity는 이동 입력과 카메라의 좌우·상하 각도를 함께 전송합
 - **Unity Play 모드** — 별도 클라이언트 복사본의 `Assets/Editor`에 서버의 `tests/UnitySceneChecks/Editor/{ServerAnimationSceneCheck,ServerAnimationPoseReferenceCheck,ShooterAimSceneCheck}.cs` 세 파일을 복사하고 `-executeMethod DeathWish.Client.Editor.ServerAnimationSceneCheck.Run`을 실행합니다. Bob이 포함되어 있으면 Animator의 정지·보행·정지 전환, 하체 본과 클립의 일치, 오른손 손잡이·왼손 지지점과 발사 시 총구 위치를 검사합니다. 실제 서버의 원격 Bob까지 검증하려면 `DW_ANIMATION_TEST_PORT`에 로컬 서버의 TCP 포트를 지정하고 `DW_ANIMATION_REQUIRE_BOB=1`을 함께 설정합니다. 검사가 같은 방에 두 클라이언트로 접속해 제자리 시선 전환과 이동 중 원격 조준 방향을 확인합니다. Bob의 스킨과 AR 모델에서 발 높이, 양손의 소켓 위치 오차와 조준 시 총구 각도를 측정합니다. 좌클릭 시 로컬 반동이 즉시 시작되고 같은 방에 접속한 관찰자에게도 사격이 보이는지 확인합니다.
 
 관련 문서 [프로토콜](Protocol.md), [구현 계획](ImplementationPlan.md), [Unity 연동 상세](../integrations/Unity/README.md), [개발 기록](devlog/README.md).
+
+### MockClient shooting commands
+
+Run `dotnet run --project mockclient/DeathWish.MockClient.Console -- 127.0.0.1 17779`.
+Enter `/joinshoot 2` to subscribe to aimed gait snapshots and shot events.
+Use `/aim 90 0`, `/move 0 1`, `/jump`, and `/fire` to send actions.
+Aim uses world-space degrees, positive pitch looks down. Changing aim stops movement.
+Use `/state` after actions to print the latest gait and drain raycast results and shot events.
+A second MockClient in the same room can use `/state` to observe replicated shots.
+Movement requires refresh and expires on the server. `/wasd` remains the existing movement-only mode.

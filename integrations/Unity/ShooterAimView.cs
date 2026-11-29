@@ -109,7 +109,9 @@ namespace DeathWish.Client
             int firstFrame = (int)sample;
             int secondFrame = (firstFrame + 1) % frames;
             float fraction = (float)(sample - firstFrame);
-            Quaternion rigRotation = _feet.rotation;
+            // The upper body stays in aim space even when the pelvis follows movement.
+            Vector3 aimForward = aimRotation * Vector3.forward;
+            Quaternion rigRotation = Quaternion.LookRotation(new Vector3(aimForward.x, 0f, aimForward.z), Vector3.up);
 
             // The bake stores parent-first bind deltas in character space, including the wrist twist.
             for (int index = 0; index < _bones.Length; index++)

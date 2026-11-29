@@ -8,7 +8,8 @@ using UnityEngine.Playables;
 
 public static class BakeShooterLocomotion
 {
-    private const string WALK_FBX = "Assets/walk forward.fbx";
+    private static readonly string[] Directions = { "forward", "forward right", "right", "backward right", "backward", "backward left", "left", "forward left" };
+    private static readonly string[] ClipNames = { "ShooterWalk", "ShooterWalkForwardRight", "ShooterWalkRight", "ShooterWalkBackwardRight", "ShooterWalkBackward", "ShooterWalkBackwardLeft", "ShooterWalkLeft", "ShooterWalkForwardLeft" };
     private const string BOB_FBX = "Assets/bob_rigged.fbx";
     private const int SAMPLE_RATE_HZ = 30;
     // ServerCharacterView places the FBX model origin this far above the server's foot marker.
@@ -35,30 +36,38 @@ public static class BakeShooterLocomotion
         bobImporter.animationType = ModelImporterAnimationType.Generic;
         bobImporter.importAnimation = false;
         bobImporter.SaveAndReimport();
-        var importer = (ModelImporter)AssetImporter.GetAtPath(WALK_FBX);
+        for (int direction = 0; direction < Directions.Length; direction++)
+        {
+            Bake("Assets/walk " + Directions[direction] + ".fbx", ClipNames[direction], direction == 0);
+        }
+    }
+
+    private static void Bake(string sourcePath, string clipName, bool writeStand)
+    {
+        var importer = (ModelImporter)AssetImporter.GetAtPath(sourcePath);
         importer.animationType = ModelImporterAnimationType.Generic;
         importer.importAnimation = true;
         importer.resampleCurves = true;
         importer.animationCompression = ModelImporterAnimationCompression.Off;
         importer.SaveAndReimport();
-        var original = AssetDatabase.LoadAllAssetsAtPath(WALK_FBX).OfType<AnimationClip>()
+        var original = AssetDatabase.LoadAllAssetsAtPath(sourcePath).OfType<AnimationClip>()
             .Single(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal));
-        var source = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(WALK_FBX));
+        var source = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(sourcePath));
         var bob = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(BOB_FBX));
         try
         {
             Transform[] sourceBones = Bind(source);
             Transform[] bobBones = Bind(bob);
-            if (Mathf.Abs(original.length - 1f) > 0.0001f || original.frameRate != SAMPLE_RATE_HZ)
+            if (original.length <= 0f)
             {
-                throw new InvalidOperationException("Expected a one-second walk sampled at 30 Hz.");
+                throw new InvalidOperationException("Expected a nonempty locomotion clip.");
             }
             var standing = new Samples(2);
             for (int i = 0; i < 2; i++)
             {
                 standing.Set(i, bobBones, bobBones[0].localPosition);
             }
-            WriteClip("ShooterStand", standing);
+            if (writeStand) WriteClip("ShooterStand", standing);
 
             original.SampleAnimation(source, 0f);
             Vector3 start = sourceBones[0].position;
@@ -68,11 +77,11 @@ public static class BakeShooterLocomotion
             for (int frame = 0; frame < walk.Count; frame++)
             {
                 float time = frame / (float)SAMPLE_RATE_HZ;
-                original.SampleAnimation(source, time);
+                original.SampleAnimation(source, time * original.length);
                 Vector3 translation = RemovedTravel(start, travel, time);
                 walk.Set(frame, sourceBones, sourceBones[0].position - translation);
             }
-            AnimationClip baked = WriteClip("ShooterWalk", walk);
+            AnimationClip baked = WriteClip(clipName, walk);
             Verify(original, source, sourceBones, baked, bob, bobBones, start, travel);
         }
         finally
@@ -190,7 +199,7 @@ public static class BakeShooterLocomotion
             for (int frame = 0; frame < SAMPLE_RATE_HZ * 2; frame++)
             {
                 float time = frame / (float)(SAMPLE_RATE_HZ * 2);
-                sourceClip.SampleAnimation(source, time);
+                sourceClip.SampleAnimation(source, time * sourceClip.length);
                 motion.SetTime(time);
                 graph.Evaluate(0f);
                 Vector3 translation = RemovedTravel(start, travel, time);
@@ -213,6 +222,6 @@ public static class BakeShooterLocomotion
         {
             throw new InvalidOperationException($"Walk retarget joint error is {maxError:F5} m (source keys {maxKeyError:F5} m).");
         }
-        Debug.Log($"Walk verified at 60 phases: maximum joint error {maxError * 1000:F3} mm (source keys {maxKeyError * 1000:F3} mm); removed travel {travel.magnitude:F3} m.");
+        Debug.Log($"Walk verified {baked.name} at 60 phases: maximum joint error {maxError * 1000:F3} mm (source keys {maxKeyError * 1000:F3} mm); removed travel {travel.magnitude:F3} m.");
     }
 }

@@ -477,6 +477,21 @@ namespace DeathWish.Client
             [DataMember(Name = "triangles", IsRequired = true)] public int[][] Triangles { get; set; }
         }
 
+        private static Stream OpenMapResource()
+        {
+            string path = Environment.GetEnvironmentVariable("DEATHWISH_MAP_PATH");
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                return File.OpenRead(path);
+            }
+            TextAsset asset = Resources.Load<TextAsset>("PhysicsLab");
+            if (asset == null)
+            {
+                throw new InvalidOperationException("Missing PhysicsLab map asset.");
+            }
+            return new MemoryStream(asset.bytes);
+        }
+
         private void SelectMap(bool isPhysicsLab)
         {
             if (_flatMap == null)
@@ -485,12 +500,7 @@ namespace DeathWish.Client
             }
             if (isPhysicsLab && _physicsLab == null)
             {
-                TextAsset asset = Resources.Load<TextAsset>("PhysicsLab");
-                if (asset == null)
-                {
-                    throw new InvalidOperationException("Missing PhysicsLab map asset.");
-                }
-                using (var stream = new MemoryStream(asset.bytes))
+                using (var stream = OpenMapResource())
                 {
                     var data = (LabData)new DataContractJsonSerializer(typeof(LabData)).ReadObject(stream);
                     _physicsLab = new GameObject("PhysicsLab");
@@ -518,6 +528,10 @@ namespace DeathWish.Client
         private void CreateLabPart(LabObject part, Material material, bool blocksCamera)
         {
             var mesh = new Mesh { name = part.Name };
+            if (part.Vertices.Length > ushort.MaxValue)
+            {
+                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            }
             _labMeshes.Add(mesh);
             mesh.vertices = Array.ConvertAll(part.Vertices, xyz => new Vector3(xyz[0], xyz[1], xyz[2]));
             var indices = new int[part.Triangles.Length * 3];

@@ -37,9 +37,12 @@ public sealed class GameServer
         var sessions = new SessionManager();
         var rooms = new RoomManager(sessions, _roomCount, GameWorld.DEFAULT_ADMISSION_CAPACITY,
             GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared);
-        var worldLoop = new WorldLoop(rooms.GetWorlds(), _tickRate, _timeProvider);
+        var worlds = rooms.GetWorlds();
+        string? metricsPath = Environment.GetEnvironmentVariable("SERVER_METRICS_PATH");
+        var worldLoop = new WorldLoop(worlds, _tickRate, _timeProvider, !string.IsNullOrWhiteSpace(metricsPath));
         using var loopCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task? worldTask = null;
+        Task? performanceTask = null;
         var failures = new List<Exception>();
         var acceptGroup = new MultithreadEventLoopGroup(1);
         MultithreadEventLoopGroup? workerGroup = null;
@@ -61,11 +64,15 @@ public sealed class GameServer
                 }));
 
             listener = await bootstrap.BindAsync(_endpoint);
-            Console.WriteLine($"Listening on {listener.LocalAddress}. Rooms: {_roomCount}. Tick rate: {_tickRate} Hz. Press Ctrl+C to stop.");
+            if (!string.IsNullOrWhiteSpace(metricsPath))
+            {
+                performanceTask = PerformanceRecorder.Start(metricsPath, worldLoop, worlds, sessions, loopCancellation.Token);
+            }
 
             // The loop owns simulation work independently of DotNetty's event loops.
             worldTask = Task.Run(() => worldLoop.RunAsync(loopCancellation.Token));
-            await Task.WhenAny(worldTask, Task.Delay(Timeout.Infinite, loopCancellation.Token));
+            Console.WriteLine($"Listening on {listener.LocalAddress}. Rooms: {_roomCount}. Tick rate: {_tickRate} Hz. Press Ctrl+C to stop.");
+            await Task.WhenAny(worldTask, performanceTask ?? Task.Delay(Timeout.Infinite, loopCancellation.Token));
         }
         catch (Exception exception)
         {
@@ -76,6 +83,10 @@ public sealed class GameServer
             // Observe the loop once, and attempt every cleanup even when an earlier operation fails.
             rooms.StopAdmission();
             await CleanupAsync(() => loopCancellation.CancelAsync());
+            if (performanceTask is not null && !performanceTask.IsCanceled)
+            {
+                await CleanupAsync(() => performanceTask);
+            }
             if (listener is not null) await CleanupAsync(() => listener.CloseAsync());
             if (worldTask is not null) await CleanupAsync(() => worldTask);
             else await CleanupAsync(() => worldLoop.RunAsync(new CancellationToken(true)));

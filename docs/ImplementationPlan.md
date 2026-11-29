@@ -1,5 +1,7 @@
 # Implementation Plan
 
+User-provided static Blender maps can be built into local JSON resources and selected for the mesh room on both desktop client and server. See [map resource generation](../features/map-generation/README.md).
+
 This plan covers the C# game server. Unity development takes place in a separate repository. Use TCP test clients to verify the server's protocol and lifecycle behavior.
 
 Follow the review workflow in [AGENTS.md](../AGENTS.md). Each checkbox represents implementation, verification, and user review acceptance.
@@ -256,3 +258,20 @@ Review each unit before committing and moving to the next. Stages 2–5 depend o
 ## Player jump and camera query
 
 Implemented for review. Space requests one grounded jump to player height. Left click queries the room from the third-person camera and returns the nearest hit to the requesting client. Review jump apex, landing, camera offset, self exclusion and replication.
+
+## Local bot scenarios and EC2 automation — 2026-11-28
+
+- [ ] Implementation and user review complete.
+- User authorized implementation of the proposed local-bot / editable-scenario / EC2 automation scope and requested a README.
+- Implemented `DeathWish.LoadTest`, five JSON scenarios, receive and server performance counters, local test runner, CloudFormation/SSM deployment scripts and execution documentation.
+- Review and verification: see [EC2 and local-bot README](../infra/ec2/README.md) and [development log](devlog/2026-11-28.md).
+- Builds, scenario validation, CLI failure reporting, script orchestration with stubbed external commands and existing in-memory checks passed. Real TCP integration is blocked by environment access denial; Linux publish is blocked by NuGet DNS; actual AWS deployment is unverified (AWS CLI unavailable).
+- Existing stages remain unchanged. User review acceptance, production performance and successful AWS deployment are not implied.
+- Reporting extension: repeatable pipeline, PNG/HTML generation, baseline comparison and data-quality handling implemented; see docs/LoadTestReports.md. Synthetic report tests and actual failure-path batch verified; live EC2 remains unverified. Review pending.
+
+- Shell compatibility: PowerShell 7-only dependencies removed from test/deploy/report scripts. Verified on Windows PowerShell 5.1 and PowerShell 7; details in 2026-11-28 devlog. Live TCP/AWS verification remains outstanding.
+
+- Follow-up pipeline review: corrected input pacing and tick sampling, graceful owner-triggered shutdown, scoped EC2 collection and conditional cleanup, and repeatable report regeneration. See the [run guide](TestQuickStart.md) and [verification record](devlog/2026-11-28.md).
+
+- The primary AWS entry point is `start-aws-test.ps1`. It handles Windows CLI setup and interactive sign-in, provisions an isolated stack, runs local bots and collects results before cleanup. A new project configuration selects a Seoul `t3.small` for the two-bot smoke scenario. IAM Identity Center onboarding is available with `-Sso`. Both bots completed the live Seoul EC2 smoke run on 2026-11-28, and its server CSV, logs and reports were collected.
+- Interactive sign-in suppresses AWS CLI's optional agent setup. A personal login that returns 255 continues only after STS verifies the intended test profile.

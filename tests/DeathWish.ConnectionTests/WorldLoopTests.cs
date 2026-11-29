@@ -1,12 +1,16 @@
 using System.Numerics;
+using DeathWish.Protocol;
 using DeathWish.Server;
 using DeathWish.Server.Physics;
+using DotNetty.Buffers;
+using DotNetty.Transport.Channels.Embedded;
 
 static class WorldLoopTests
 {
     public static async Task RunAsync()
     {
         VerifyWorlds();
+        await VerifyStageMeasurements();
         await VerifySchedule();
         await VerifyFractionalPeriod();
         await VerifyOverload();
@@ -16,6 +20,47 @@ static class WorldLoopTests
         await VerifyHighRate();
         await VerifyRealClock();
         Console.WriteLine("PASS world ownership, fixed schedule, catch-up bounds, statistics, cancellation, and loop failure");
+    }
+
+    private static async Task VerifyStageMeasurements()
+    {
+        foreach (bool isEnabled in new[] { false, true })
+        {
+            var clock = new ManualTimeProvider();
+            var sessions = new SessionManager();
+            var rooms = new RoomManager(sessions, 2);
+            var client = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+            var loop = new WorldLoop(rooms.GetWorlds(), 10, clock, isEnabled);
+            client.WriteInbound(Unpooled.WrappedBuffer(PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(1))));
+
+            using var cancellation = new CancellationTokenSource();
+            Task running = loop.RunAsync(cancellation.Token);
+            try
+            {
+                await clock.NextDelayAsync();
+                clock.Advance(TimeSpan.FromMilliseconds(100));
+                await clock.NextDelayAsync();
+                WorldLoopStatistics stats = loop.GetStatistics();
+                Require(stats.CompletedTickCount == 1, "Timed tick covers both rooms");
+                if (isEnabled)
+                {
+                    Require(stats.StageTimes.PhysicsTicks > 0 && stats.StageTimes.SimulationTicks >= stats.StageTimes.PhysicsTicks,
+                        "Enclosing simulation and physics timings come from the same completed tick");
+                    Require(stats.StageTimes.SnapshotTicks > 0, "Active world records snapshot cost");
+                }
+                else
+                {
+                    Require(stats.StageTimes.Equals(default(WorldStageTimes)), "Disabled instrumentation records no stage timings");
+                }
+            }
+            finally
+            {
+                cancellation.Cancel();
+                await running.WaitAsync(TimeSpan.FromSeconds(5));
+                client.FinishAndReleaseAll();
+            }
+        }
+        Console.WriteLine("PASS opt-in server stage timings with a real simulated player and snapshot");
     }
 
     private static void VerifyWorlds()
@@ -247,7 +292,7 @@ static class WorldLoopTests
             .SetValue(failing, long.MaxValue);
         var clock = new ManualTimeProvider();
         using var cancellation = new CancellationTokenSource();
-        var loop = new WorldLoop(new[] { last, failing, first }, 10, clock);
+        var loop = new WorldLoop(new[] { last, failing, first }, 10, clock, isStageTimingEnabled: true);
         Task running = loop.RunAsync(cancellation.Token);
         try
         {
@@ -257,6 +302,7 @@ static class WorldLoopTests
             Require(first.CurrentTick == 1 && failing.CurrentTick == long.MaxValue && last.CurrentTick == 0,
                 "Worlds execute in room order and a failed update stops remaining rooms");
             Require(loop.GetStatistics().CompletedTickCount == 0, "Partial server tick is not counted as complete");
+            Require(loop.GetStatistics().StageTimes.Equals(default(WorldStageTimes)), "Partial server tick adds no published stage timings");
         }
         finally { cancellation.Cancel(); }
     }

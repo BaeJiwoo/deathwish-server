@@ -1,0 +1,10 @@
+{
+  "region": "ap-northeast-2",
+  "profile": "",
+  "stackName": "deathwish-test",
+  "instanceType": "t3.small",
+  "allowedCidr": "auto",
+  "serverPort": 7777,
+  "roomCount": 2,
+  "tickRate": 30
+}

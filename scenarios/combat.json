@@ -1,0 +1,25 @@
+{
+  "name": "combat",
+  "seed": 42,
+  "botCount": 10,
+  "roomIds": [
+    2
+  ],
+  "connectIntervalMs": 200,
+  "inputRateHz": 30,
+  "phases": [
+    {
+      "name": "warmup",
+      "durationSeconds": 10,
+      "behavior": "idle"
+    },
+    {
+      "name": "fight",
+      "durationSeconds": 60,
+      "behavior": "combat",
+      "target": "nearestPlayer",
+      "jumpIntervalMs": 3000,
+      "shootIntervalMs": 500
+    }
+  ]
+}

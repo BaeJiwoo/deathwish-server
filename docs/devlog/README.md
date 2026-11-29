@@ -59,3 +59,8 @@
 - 미완료 작업
 - 다음 작업을 시작할 위치
 ```
+
+| [2026-11-27](2026-11-27.md) | ShooterPack eight-direction locomotion |
+
+| [2026-11-28](2026-11-28.md) | Local scenario bots, server metrics, EC2 automation and README |
+| [2026-11-29](2026-11-29.md) | Developer feature guides and validated PhysicsLab export |

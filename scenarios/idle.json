@@ -1,0 +1,17 @@
+{
+  "name": "idle",
+  "seed": 42,
+  "botCount": 10,
+  "roomIds": [
+    2
+  ],
+  "connectIntervalMs": 200,
+  "inputRateHz": 30,
+  "phases": [
+    {
+      "name": "idle",
+      "durationSeconds": 60,
+      "behavior": "idle"
+    }
+  ]
+}

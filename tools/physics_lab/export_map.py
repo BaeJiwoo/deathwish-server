@@ -78,7 +78,7 @@ def main():
         else:
             objects.append(mesh)
     if not objects:
-        raise ValueError("scene has no mesh objects")
+        raise ValueError("scene has no collision mesh objects")
     write_map(args.output, objects, caution)
 
 
