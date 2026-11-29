@@ -198,6 +198,11 @@ Review each unit before committing it and starting the next unit.
 - Retarget the replicated pose to the Bob FBX in the Unity client. Show the latest received tick position and the delayed position together and check their coordinates against the snapshot and the displayed marker.
 - Review status: awaiting user review on the animation branch.
 
+### Head and body hit feedback
+
+- Resolve the nearest posed player box or map surface on the server. Log the shooter, target and hit region. Health and damage amounts are outside this stage.
+- Display a short X and play a tick on the shooter's Unity HUD when a player hit is confirmed. Distinguish head hits with a red X and a brighter tone.
+
 ### 슈터 자세와 AR 소총 장착
 
 캐릭터는 에셋 저장소의 AR 모델을 양손에 들고 카메라가 바라보는 방향을 조준한다. 오른손 손바닥에 모델의 손잡이 원점을 놓고 왼팔의 팔꿈치와 손목을 모델의 지지점에 맞춘다. 정지 중 카메라를 돌리면 그 자리에서 방향을 바꾸고, 이동 중에도 좌우·상하 조준이 카메라를 따른다. 좌클릭하면 발사한 클라이언트에서 총구 소켓과 서버 응답 지점을 잇는 궤적을 그린다.

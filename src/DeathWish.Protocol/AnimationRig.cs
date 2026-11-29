@@ -116,6 +116,13 @@ public static class AnimationRig
     public static void GetWorldPose(Vector3 feet, short yawCentidegrees, ReadOnlySpan<short> pitchCentidegrees,
         Span<AnimationBonePose> bones)
     {
+        GetWorldPose(feet, yawCentidegrees, pitchCentidegrees, bones, null);
+    }
+
+    /// <summary>Rotates the torso and its children to the world-space aim while the hips retain their gait orientation.</summary>
+    public static void GetWorldPose(Vector3 feet, short yawCentidegrees, ReadOnlySpan<short> pitchCentidegrees,
+        Span<AnimationBonePose> bones, AimAngles? torsoAim)
+    {
         if (pitchCentidegrees.Length < BONE_COUNT)
         {
             throw new ArgumentException("All bone pitches are required.", nameof(pitchCentidegrees));
@@ -134,7 +141,10 @@ public static class AnimationRig
             var pitch = Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitchCentidegrees[index] * RADIANS_PER_CENTIDEGREE);
 
             Vector3 position = parentPosition + Vector3.Transform(definition.LocalPosition, parentRotation);
-            var rotation = Quaternion.Normalize(parentRotation * pitch);
+            var rotation = torsoAim is AimAngles aim && definition.Name == "Torso"
+                ? Quaternion.CreateFromYawPitchRoll(aim.YawCentidegrees * RADIANS_PER_CENTIDEGREE,
+                    aim.PitchCentidegrees * RADIANS_PER_CENTIDEGREE, 0f)
+                : Quaternion.Normalize(parentRotation * pitch);
             Vector3 boxCenter = position + Vector3.Transform(definition.BoxOffset, rotation);
             bones[index] = new AnimationBonePose(position, rotation, boxCenter, definition.BoxSize);
         }

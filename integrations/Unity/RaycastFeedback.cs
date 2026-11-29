@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using DeathWish.Protocol;
@@ -6,6 +5,8 @@ using UnityEngine;
 
 namespace DeathWish.Client
 {
+    internal enum ShotTarget { Miss, Terrain, Body, Head }
+
     internal readonly struct ClientShot
     {
         public readonly CameraRay Request;
@@ -32,7 +33,7 @@ namespace DeathWish.Client
         private const string NUMBER = @"(-?\d+\.\d{2})";
         private static readonly Regex HitReport = new Regex(
             @"\ARaycast hit (terrain|player \d+) at \(" + NUMBER + ", " + NUMBER + ", " + NUMBER +
-            @"\), " + NUMBER + @" m\z", RegexOptions.CultureInvariant);
+            @"\), " + NUMBER + @" m(?: \[(Head|Body)\])?\z", RegexOptions.CultureInvariant);
         private static readonly Color TrailColor = new Color(1f, 0.83f, 0.34f);
         private static readonly Color TerrainColor = new Color(1f, 0.55f, 0.12f);
         private static readonly Color PlayerColor = new Color(1f, 0.2f, 0.32f);
@@ -63,12 +64,11 @@ namespace DeathWish.Client
 
         // A hit report includes the authoritative endpoint and distance; a miss only acknowledges the saved aim.
         internal static bool TryResolve(ClientShot shot, string report, out Vector3 origin, out Vector3 end,
-            out bool hasHit, out bool hitPlayer)
+            out ShotTarget target)
         {
             origin = shot.Aim.origin;
             end = shot.Aim.GetPoint(MISS_RANGE_METERS);
-            hasHit = false;
-            hitPlayer = false;
+            target = ShotTarget.Miss;
             if (report == "Raycast miss")
             {
                 return true;
@@ -77,14 +77,15 @@ namespace DeathWish.Client
             Match match = HitReport.Match(report ?? string.Empty);
             if (!match.Success || !ReadNumber(match.Groups[2], out float x) || !ReadNumber(match.Groups[3], out float y) ||
                 !ReadNumber(match.Groups[4], out float z) || !ReadNumber(match.Groups[5], out float distance) ||
-                distance < 0 || distance > MISS_RANGE_METERS)
+                distance < 0 || distance > MISS_RANGE_METERS ||
+                (match.Groups[1].Value == "terrain" && match.Groups[6].Success))
             {
                 return false;
             }
             end = new Vector3(x, y, z);
             origin = end - shot.Aim.direction * distance;
-            hasHit = true;
-            hitPlayer = match.Groups[1].Value.StartsWith("player ", StringComparison.Ordinal);
+            target = match.Groups[1].Value == "terrain" ? ShotTarget.Terrain :
+                match.Groups[6].Value == "Head" ? ShotTarget.Head : ShotTarget.Body;
             return true;
         }
 
@@ -94,12 +95,8 @@ namespace DeathWish.Client
                 !float.IsInfinity(value) && !float.IsNaN(value);
         }
 
-        public void Show(ClientShot shot, string report, float now)
+        public void Show(ClientShot shot, Vector3 origin, Vector3 end, ShotTarget target, float now)
         {
-            if (!TryResolve(shot, report, out Vector3 origin, out Vector3 end, out bool hasHit, out bool hitPlayer))
-            {
-                return;
-            }
             Effect effect = _history[_next];
             if (effect == null)
             {
@@ -117,8 +114,8 @@ namespace DeathWish.Client
             effect.Start = shot.TrailStart;
             effect.Origin = origin;
             effect.End = end;
-            effect.HasHit = hasHit;
-            effect.HitColor = hitPlayer ? PlayerColor : TerrainColor;
+            effect.HasHit = target != ShotTarget.Miss;
+            effect.HitColor = target == ShotTarget.Body || target == ShotTarget.Head ? PlayerColor : TerrainColor;
             effect.StartSeconds = now;
             effect.GizmoUntil = now + GIZMO_SECONDS;
             effect.IsVisible = true;

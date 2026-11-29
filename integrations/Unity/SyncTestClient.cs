@@ -106,6 +106,7 @@ namespace DeathWish.Client
         private readonly Dictionary<long, double> _shotStarts = new Dictionary<long, double>();
         private readonly HashSet<long> _deferredShooters = new HashSet<long>();
         private RaycastFeedback _feedback;
+        private CrosshairHitFeedback _hitFeedback;
         private bool _hasFocus;
         private bool _isConfigured;
         private int _generation;
@@ -132,6 +133,14 @@ namespace DeathWish.Client
                 _positionGizmoMaterial = new Material(feedbackShader);
             }
             _sceneCamera = Camera.main;
+            if (_aimHud != null)
+            {
+                if (_sceneCamera != null && FindAnyObjectByType<AudioListener>() == null)
+                {
+                    _sceneCamera.gameObject.AddComponent<AudioListener>();
+                }
+                _hitFeedback = new CrosshairHitFeedback(_aimHud.transform);
+            }
             Shader shader = Resources.Load<Shader>("SyncTestWorld");
             var characterMatte = Resources.Load<Material>("CharacterMatte");
             Mesh floorMesh = Resources.GetBuiltinResource<Mesh>("Plane.fbx");
@@ -270,14 +279,7 @@ namespace DeathWish.Client
             ReadSnapshot(Time.unscaledTimeAsDouble);
             while (_client.TryReadRaycastResult(out string result))
             {
-                _statusText.text = _status = result;
-                _latestRayResult = result;
-                if (_sentShots.Count > 0)
-                {
-                    ClientShot shot = _sentShots.Dequeue();
-                    _feedback?.Show(shot, result, Time.unscaledTime);
-                }
-                Debug.Log(result);
+                ApplyShotResult(result);
             }
             RefreshTelemetry();
 
@@ -288,6 +290,23 @@ namespace DeathWish.Client
                 float forward = canControl ? Axis(KeyCode.W, KeyCode.S) : 0;
                 _nextInputSeconds = Time.unscaledTime + INPUT_INTERVAL_SECONDS;
                 _ = SendInputAsync(strafe, forward);
+            }
+        }
+
+        private void ApplyShotResult(string result)
+        {
+            _statusText.text = _status = result;
+            _latestRayResult = result;
+            Debug.Log(result);
+            if (_sentShots.Count == 0)
+            {
+                return;
+            }
+            ClientShot shot = _sentShots.Dequeue();
+            if (RaycastFeedback.TryResolve(shot, result, out Vector3 origin, out Vector3 end, out ShotTarget target))
+            {
+                _feedback?.Show(shot, origin, end, target, Time.unscaledTime);
+                _hitFeedback?.Show(target, Time.unscaledTime);
             }
         }
 
@@ -552,6 +571,7 @@ namespace DeathWish.Client
         private void LateUpdate()
         {
             _feedback?.Update(Time.unscaledTime);
+            _hitFeedback?.Update(Time.unscaledTime);
             RenderWorld(Time.unscaledTimeAsDouble);
             if (_playerId == 0 || !_hasFocus || Cursor.lockState != CursorLockMode.Locked ||
                 Time.frameCount == _captureFrame)
@@ -958,6 +978,7 @@ namespace DeathWish.Client
         private void OnDestroy()
         {
             _feedback?.Dispose();
+            _hitFeedback?.Dispose();
             foreach (Mesh mesh in _labMeshes)
             {
                 Destroy(mesh);
@@ -1000,6 +1021,7 @@ namespace DeathWish.Client
             _pendingVisualShots.Clear();
             _shotStarts.Clear();
             _feedback?.Clear();
+            _hitFeedback?.Clear();
             foreach (Transform marker in _markers.Values)
             {
                 RemoveMarker(marker);
