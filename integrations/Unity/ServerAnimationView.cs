@@ -253,7 +253,7 @@ namespace DeathWish.Client
 
             if (_gaitAnimator != null)
             {
-                _gaitAnimator.Sample(phase, walkWeight, relativeYawDegrees);
+                _gaitAnimator.Sample(phase, previous, next, fraction, relativeYawDegrees, serverTimeSeconds);
                 _aim?.Apply(serverTimeSeconds, Quaternion.Euler(aimPitchDegrees, aimYawDegrees, 0f), shotAgeSeconds);
                 return;
             }
@@ -268,9 +268,18 @@ namespace DeathWish.Client
                 phase = (1d - phase) % 1d;
             }
             AnimationRig.SampleWalk(phase * AnimationRig.WALK_DURATION_SECONDS, walkWeight > 0f, _fallbackPitches);
+            float crouchDropMeters = Mathf.Lerp(
+                previous.Mode == LocomotionMode.Crouch ? AnimationRig.GetCrouchDropMeters(previous.IsWalking) : 0f,
+                next.Mode == LocomotionMode.Crouch ? AnimationRig.GetCrouchDropMeters(next.IsWalking) : 0f, fraction);
             for (int index = 0; index < _fallbackBones.Length; index++)
             {
-                float pitch = walkWeight * _fallbackPitches[index] / CENTIDEGREES_PER_DEGREE;
+                _fallbackPitches[index] = (short)Math.Round(_fallbackPitches[index] * walkWeight);
+            }
+            AnimationRig.ApplyCrouchPitches(_fallbackPitches, crouchDropMeters);
+            for (int index = 0; index < _fallbackBones.Length; index++)
+            {
+                _fallbackBones[index].localPosition = ToUnityVector(AnimationRig.GetLocalPosition(index, crouchDropMeters));
+                float pitch = _fallbackPitches[index] / CENTIDEGREES_PER_DEGREE;
                 _fallbackBones[index].localRotation = Quaternion.Euler(pitch, 0f, 0f);
             }
             _fallbackTorso.rotation = Quaternion.Euler(aimPitchDegrees, aimYawDegrees, 0f);

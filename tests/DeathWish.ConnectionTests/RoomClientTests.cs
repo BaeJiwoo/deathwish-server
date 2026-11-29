@@ -160,6 +160,7 @@ static class RoomClientTests
         try
         {
             int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            await VerifyDamageQueueAsync(listener, port, token);
             foreach (byte[] response in new[] {
                 PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(1, RoomJoinResult.Success)),
                 PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(1, RoomJoinResult.WorldUnavailable)),
@@ -223,6 +224,67 @@ static class RoomClientTests
     {
         JoinRoomResponse response = await client.JoinRoomAsync(id, token);
         if (response.RoomId != id || response.Result != expected) throw new Exception("Unexpected admission result");
+    }
+
+    private static async Task VerifyDamageQueueAsync(TcpListener listener, int port, CancellationToken token)
+    {
+        const int ROOM_ID = 1;
+        const long PLAYER_ID = 7;
+        const uint LIFE = 3;
+        const int QUEUE_CAPACITY = 64;
+        DamageTaken[] burst = Enumerable.Range(0, QUEUE_CAPACITY + 2)
+            .Select(index => new DamageTaken(LIFE, (short)(-9000 + index))).ToArray();
+        var positions = new WorldSnapshot(ROOM_ID, 2, [new SnapshotPlayer(PLAYER_ID, 0, 0, 0)]);
+        var player = new GaitPlayer(PLAYER_ID, 0, false, 0, default, 50, LIFE, LocomotionMode.Crouch);
+        byte[] snapshot = GaitSnapshotCodec.EncodeLocomotion(new GaitWorldSnapshot(positions, 200_000, [player]));
+        byte[] admission = PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(ROOM_ID, RoomJoinResult.Success))
+            .Concat(PacketCodec.EncodeJoinAck(new JoinAck(ROOM_ID, PLAYER_ID, 1, 0, 0, 0))).ToArray();
+        foreach (SnapshotMode mode in new[] { SnapshotMode.CombatFeedback, SnapshotMode.Locomotion })
+        {
+            using var client = new ConnectionTestClient();
+            Task<TcpClient> accepting = listener.AcceptTcpClientAsync();
+            await client.ConnectAsync("127.0.0.1", port, token);
+            using TcpClient peer = await accepting.WaitAsync(token);
+            NetworkStream stream = peer.GetStream();
+            Task<JoinRoomResponse> joining = mode == SnapshotMode.CombatFeedback ?
+                client.JoinCombatFeedbackRoomAsync(ROOM_ID, token) : client.JoinLocomotionRoomAsync(ROOM_ID, token);
+            byte[] expected = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(ROOM_ID, mode));
+            var request = new byte[expected.Length];
+            await stream.ReadExactlyAsync(request, token);
+            if (!request.SequenceEqual(expected))
+            {
+                throw new Exception("Client requested the wrong damage feedback mode");
+            }
+            await stream.WriteAsync(admission, token);
+            await joining;
+            await client.WaitForAdmissionAsync(token);
+            await stream.WriteAsync(burst.SelectMany(ActionCodec.EncodeDamageTaken).Concat(snapshot).ToArray(), token);
+            if (mode == SnapshotMode.Locomotion)
+            {
+                await client.Disconnected.WaitAsync(token);
+                if (client.DisconnectError is not InvalidDataException)
+                {
+                    throw new Exception("An unsolicited damage event must fail legacy protocol validation");
+                }
+                continue;
+            }
+            while (client.LatestSnapshot?.ServerTick != positions.ServerTick)
+            {
+                await Task.Delay(1, token);
+            }
+            foreach (DamageTaken retained in burst.TakeLast(QUEUE_CAPACITY))
+            {
+                if (!client.TryReadDamageTaken(out DamageTaken hit) || !hit.Equals(retained))
+                {
+                    throw new Exception("A paused receiver must keep the latest 64 damage events in FIFO order");
+                }
+            }
+            if (client.TryReadDamageTaken(out _) || client.LatestGaitSnapshot!.Players.Single().Mode != LocomotionMode.Crouch)
+            {
+                throw new Exception("Mode 7 must preserve consecutive damage events in FIFO order and decode locomotion snapshots");
+            }
+        }
+        Console.WriteLine("PASS client damage FIFO, locomotion snapshots in feedback mode and legacy event rejection");
     }
 
     private static async Task Reject<T>(Func<Task> action) where T : Exception

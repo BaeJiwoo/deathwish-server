@@ -72,6 +72,24 @@ public readonly struct ShotFired
     }
 }
 
+/// <summary>Incoming direction from the victim toward the shooter, in world yaw for the victim's indicated life.</summary>
+public readonly struct DamageTaken
+{
+    private const short HALF_TURN_CENTIDEGREES = 18_000;
+    public uint Life { get; }
+    public short IncomingYawCentidegrees { get; }
+
+    public DamageTaken(uint life, short incomingYawCentidegrees)
+    {
+        if (incomingYawCentidegrees < -HALF_TURN_CENTIDEGREES || incomingYawCentidegrees > HALF_TURN_CENTIDEGREES)
+        {
+            throw new InvalidDataException("Damage bearing exceeds a signed half-turn.");
+        }
+        Life = life;
+        IncomingYawCentidegrees = incomingYawCentidegrees;
+    }
+}
+
 public static class ActionCodec
 {
     private const int VECTOR_SIZE = 3 * sizeof(float);
@@ -79,6 +97,28 @@ public static class ActionCodec
     private const int RENDERED_RAY_SIZE = RAY_SIZE + 3 * sizeof(long);
 
     private const int SHOT_EVENT_SIZE = 2 * sizeof(long);
+    private const int DAMAGE_EVENT_SIZE = sizeof(uint) + sizeof(short);
+
+    public static byte[] EncodeDamageTaken(DamageTaken damage)
+    {
+        var frame = new byte[PacketCodec.HEADER_SIZE + DAMAGE_EVENT_SIZE];
+        frame[1] = DAMAGE_EVENT_SIZE;
+        frame[2] = (byte)MessageType.DamageTaken;
+        Span<byte> payload = frame.AsSpan(PacketCodec.HEADER_SIZE);
+        BinaryPrimitives.WriteUInt32BigEndian(payload, damage.Life);
+        BinaryPrimitives.WriteInt16BigEndian(payload.Slice(sizeof(uint)), damage.IncomingYawCentidegrees);
+        return frame;
+    }
+
+    public static DamageTaken DecodeDamageTaken(byte[] payload)
+    {
+        if (payload.Length != DAMAGE_EVENT_SIZE)
+        {
+            throw new InvalidDataException("Invalid damage event length.");
+        }
+        return new DamageTaken(BinaryPrimitives.ReadUInt32BigEndian(payload),
+            BinaryPrimitives.ReadInt16BigEndian(payload.AsSpan(sizeof(uint))));
+    }
 
     public static byte[] EncodeShotFired(ShotFired shot)
     {

@@ -50,24 +50,37 @@ foreach ($legacy in $legacyPaths) {
 & dotnet build (Join-Path $repo 'mockclient/DeathWish.MockClient.Core') -c Release -m:1 -nr:false
 if ($LASTEXITCODE -ne 0) { throw 'Client build failed. The manifest repair has completed; integration files were not changed.' }
 New-Item -ItemType Directory -Force -Path (Join-Path $destination 'Scenes'), (Join-Path $destination 'Resources') | Out-Null
-Copy-Item -LiteralPath (Join-Path $repo 'maps/PhysicsLab/PhysicsLab.json') -Destination (Join-Path $destination 'Resources') -Force
-foreach ($file in @('SyncTestWorld.shader', 'SyncTestWorld.shader.meta', 'ShotFeedback.shader', 'ShotFeedback.shader.meta',
+# Map JSON comes from maps/<Name>/<Name>.json, the same files the server embeds. The .meta files keep asset GUIDs stable.
+$mapsDestination = Join-Path $destination 'Resources/Maps'
+New-Item -ItemType Directory -Force -Path $mapsDestination | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/Maps.meta') -Destination (Join-Path $destination 'Resources') -Force
+foreach ($map in @('PhysicsLab', 'Atrium')) {
+    Copy-Item -LiteralPath (Join-Path $repo "maps/$map/$map.json") -Destination $mapsDestination -Force
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Resources/Maps/$map.json.meta") -Destination $mapsDestination -Force
+}
+# Earlier installs put PhysicsLab directly in Resources. Its GUID now belongs to Resources/Maps/PhysicsLab.json.
+$legacyMap = Join-Path $destination 'Resources/PhysicsLab.json'
+foreach ($legacy in @($legacyMap, "$legacyMap.meta")) {
+    if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy -Force }
+}
+foreach ($file in @('SyncTestWorld.shader', 'SyncTestWorld.shader.meta', 'PanoramaSky.shader', 'PanoramaSky.shader.meta', 'PrototypePost.shader', 'PrototypePost.shader.meta',
+    'SkyPanorama.jpg', 'SkyPanorama.jpg.meta', 'PrototypeWall.png', 'PrototypeWall.png.meta',
+    'PrototypeFloor.png', 'PrototypeFloor.png.meta', 'PrototypeSlope.png', 'PrototypeSlope.png.meta', 'ShotFeedback.shader', 'ShotFeedback.shader.meta',
     'ShooterAimPose.json', 'ShooterAimPose.json.meta', 'CharacterMatte.mat', 'CharacterMatte.mat.meta',
-    'HeldRifle.prefab', 'HeldRifle.prefab.meta', 'HeldRifleArt.meta',
-    'ShooterWalk.anim', 'ShooterWalk.anim.meta', 'ShooterStand.anim', 'ShooterStand.anim.meta',
-    'ShooterWalkForwardRight.anim', 'ShooterWalkForwardRight.anim.meta',
-    'ShooterWalkRight.anim', 'ShooterWalkRight.anim.meta',
-    'ShooterWalkBackwardRight.anim', 'ShooterWalkBackwardRight.anim.meta',
-    'ShooterWalkBackward.anim', 'ShooterWalkBackward.anim.meta',
-    'ShooterWalkBackwardLeft.anim', 'ShooterWalkBackwardLeft.anim.meta',
-    'ShooterWalkLeft.anim', 'ShooterWalkLeft.anim.meta',
-    'ShooterWalkForwardLeft.anim', 'ShooterWalkForwardLeft.anim.meta')) {
+    'HeldRifle.prefab', 'HeldRifle.prefab.meta', 'HeldRifleArt.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Resources/$file") -Destination (Join-Path $destination 'Resources') -Force
 }
+foreach ($clip in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Resources') -Filter 'Shooter*.anim' -File) {
+    Copy-Item -LiteralPath $clip.FullName, ($clip.FullName + '.meta') -Destination (Join-Path $destination 'Resources') -Force
+}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/HeldRifleArt') -Destination (Join-Path $destination 'Resources') -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/CombatSounds.meta') -Destination (Join-Path $destination 'Resources') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/CombatSounds') -Destination (Join-Path $destination 'Resources') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SyncTestClient.cs') -Destination $destination -Force
-foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
+foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'PrototypePostProcess.cs', 'PrototypePostProcess.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
     'CrosshairHitFeedback.cs', 'CrosshairHitFeedback.cs.meta',
+    'CombatAudio.cs', 'CombatAudio.cs.meta', 'DamageScreenFeedback.cs', 'DamageScreenFeedback.cs.meta',
+    'DamageVignetteGraphic.cs', 'DamageVignetteGraphic.cs.meta',
     'ServerAnimationView.cs', 'ServerAnimationView.cs.meta', 'ShooterAimView.cs', 'ShooterAimView.cs.meta',
     'ClipGaitAnimator.cs', 'ClipGaitAnimator.cs.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $destination -Force

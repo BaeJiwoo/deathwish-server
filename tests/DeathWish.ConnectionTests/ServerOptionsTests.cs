@@ -1,3 +1,4 @@
+using DeathWish.Protocol;
 using DeathWish.Server;
 
 static class ServerOptionsTests
@@ -5,7 +6,7 @@ static class ServerOptionsTests
     public static void Run()
     {
         const string GRAVITY_KEY = "SERVER_GRAVITY_METERS_PER_SECOND_SQUARED";
-        string[] keys = { "SERVER_ADDRESS", "SERVER_PORT", "SERVER_ROOM_COUNT", "SERVER_TICK_RATE", GRAVITY_KEY };
+        string[] keys = { "SERVER_ADDRESS", "SERVER_PORT", "SERVER_ROOM_COUNT", "SERVER_ROOM_MAPS", "SERVER_TICK_RATE", GRAVITY_KEY };
         var previous = keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
         string path = Path.Combine(Path.GetTempPath(), $"deathwish-options-{Guid.NewGuid():N}.env");
         try
@@ -65,7 +66,25 @@ static class ServerOptionsTests
             Reject<ArgumentOutOfRangeException>(() => new ServerOptions(tickRate: 0));
             Reject<ArgumentOutOfRangeException>(() => new ServerOptions(tickRate: -1));
             Require(new ServerOptions("127.0.0.1", 7777, 3).TickRate == 30, "Existing option constructor keeps default tick rate");
-            Console.WriteLine("PASS .env parsing, configuration precedence, defaults, and validation");
+            Require(defaults.RoomMaps.SequenceEqual(new[] { GameMaps.ATRIUM, GameMaps.PHYSICS_LAB }), "Default rooms: Atrium, then PhysicsLab");
+            File.WriteAllText(path, "SERVER_ROOM_MAPS=atrium, Flat ,PhysicsLab\n");
+            ServerOptions listed = ServerOptionsLoader.Load([], path);
+            Require(listed.RoomCount == 3 && listed.RoomMaps.SequenceEqual(new[] { GameMaps.ATRIUM, GameMaps.FLAT, GameMaps.PHYSICS_LAB }),
+                "A map list sets the room count");
+            File.WriteAllText(path, "SERVER_ROOM_COUNT=3\nSERVER_ROOM_MAPS=Atrium,Atrium,PhysicsLab\n");
+            Require(ServerOptionsLoader.Load([], path).RoomMaps.Count == 3, "Matching room count and map list");
+            File.WriteAllText(path, "SERVER_ROOM_COUNT=3\nSERVER_ROOM_MAPS=\n");
+            Require(ServerOptionsLoader.Load([], path).RoomMaps.SequenceEqual(ServerOptions.CreateDefaultRoomMaps(3)),
+                "A blank map list keeps the default layout");
+            foreach (string invalid in new[] { "SERVER_ROOM_COUNT=2\nSERVER_ROOM_MAPS=Atrium", "SERVER_ROOM_MAPS=Lab",
+                "SERVER_ROOM_MAPS=Atrium,,PhysicsLab" })
+            {
+                File.WriteAllText(path, invalid);
+                Reject<ArgumentException>(() => ServerOptionsLoader.Load([], path));
+            }
+            Reject<ArgumentException>(() => new ServerOptions(roomCount: 2, roomMaps: new[] { GameMaps.ATRIUM }));
+            Reject<ArgumentOutOfRangeException>(() => new ServerOptions(roomCount: 1, roomMaps: new byte[] { 9 }));
+            Console.WriteLine("PASS .env parsing, configuration precedence, defaults, room maps, and validation");
         }
         finally
         {

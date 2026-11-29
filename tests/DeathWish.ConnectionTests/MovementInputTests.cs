@@ -1,5 +1,7 @@
+using System.Numerics;
 using DeathWish.MockClient.Core;
 using DeathWish.Protocol;
+using DeathWish.Server;
 
 internal static class MovementInputTests
 {
@@ -36,6 +38,50 @@ internal static class MovementInputTests
         Reject(() => MovementInput.FromLocalAxes(0, 0, 1, float.PositiveInfinity));
         Reject(() => new MoveInput(0, 1.0000001f, 0).Validate());
         Console.WriteLine("PASS client rotated input: reproduced boundary angles, full yaw sweep, analog/stop, finite bounds and strict server validation");
+        VerifyDashMailbox();
+    }
+
+    private static void VerifyDashMailbox()
+    {
+        var clock = new ManualTimeProvider();
+        var mailbox = new MovementMailbox(clock);
+        var aim = new AimAngles(9000, 0);
+        Require(mailbox.TrySetInput(new MoveInput(uint.MaxValue, 1, 0, MovementButtons.Dash), aim),
+            "Dash press accepted");
+        Require(mailbox.TrySetInput(new MoveInput(0, 0, 1, MovementButtons.Sprint), aim),
+            "Later movement can arrive before the world tick");
+        Require(!mailbox.TrySetInput(new MoveInput(uint.MaxValue, -1, 0, MovementButtons.Dash)),
+            "Stale dash rejected after sequence wrap");
+        Vector3 direction = mailbox.GetDirection(out AimAngles? sampledAim, out MovementButtons held, out Vector3? dash);
+        Require(direction == Vector3.UnitZ && held == MovementButtons.Sprint && sampledAim.Equals(aim) && dash == Vector3.UnitX,
+            "The tick takes the latest held input and the original dash press direction");
+        mailbox.GetDirection(out _, out held, out dash);
+        Require(dash is null && held == MovementButtons.Sprint, "A single dash press is consumed only once");
+
+        mailbox.TrySetInput(new MoveInput(1, 0, 1, MovementButtons.Dash), aim);
+        clock.Advance(TimeSpan.FromMilliseconds(MovementMailbox.INPUT_TIMEOUT_MS));
+        Require(mailbox.TrySetInput(new MoveInput(2, 0, 1, MovementButtons.Crouch), aim),
+            "Fresh crouch input accepted after expiry");
+        mailbox.GetDirection(out _, out held, out dash);
+        Require(held == MovementButtons.Crouch && dash is null,
+            "A fresh crouch input cannot revive an expired dash press");
+        clock.Advance(TimeSpan.FromMilliseconds(MovementMailbox.INPUT_TIMEOUT_MS));
+        direction = mailbox.GetDirection(out sampledAim, out held, out dash);
+        Require(direction == Vector3.Zero && held == MovementButtons.None && dash is null && sampledAim.Equals(aim),
+            "Expiry releases movement buttons while retaining the last camera aim");
+
+        mailbox.TrySetInput(new MoveInput(3, 1, 0, MovementButtons.Dash | MovementButtons.Crouch));
+        mailbox.TrySetInput(new MoveInput(4, 0, 1));
+        direction = mailbox.GetDirection(out _, out held, out dash);
+        Require(direction == Vector3.UnitZ && held == MovementButtons.None && dash is null,
+            "Releasing crouch before the tick cannot turn a crouched dash request into a standing dash");
+
+        mailbox.TrySetInput(new MoveInput(5, 1, 0, MovementButtons.Dash | MovementButtons.Sprint));
+        mailbox.DiscardDeadInput();
+        direction = mailbox.GetDirection(out _, out held, out dash);
+        Require(direction == Vector3.Zero && held == MovementButtons.None && dash is null,
+            "Death discards both pending dash and held sprint");
+        Console.WriteLine("PASS sequenced dash direction, one-shot consumption, expiry and death cleanup");
     }
 
     private static void CheckInput(float strafe, float forward, float yaw)

@@ -62,7 +62,10 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
                 }
                 return;
             case MessageType.AimedMoveInput:
-                MoveInput aimedInput = PacketCodec.DecodeAimedMoveInput(payload, out AimAngles aim);
+            case MessageType.LocomotionInput:
+                MoveInput aimedInput = type == MessageType.LocomotionInput
+                    ? PacketCodec.DecodeLocomotionInput(payload, out AimAngles aim)
+                    : PacketCodec.DecodeAimedMoveInput(payload, out aim);
                 if (Session is not null)
                 {
                     _rooms.SubmitMovement(Session.SessionId, aimedInput, aim);

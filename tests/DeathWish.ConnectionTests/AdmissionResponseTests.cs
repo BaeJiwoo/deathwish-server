@@ -28,7 +28,20 @@ static class AdmissionResponseTests
             reader.Feed(expected.Concat(expected).ToArray(), Receive);
             Require(count == 3, "Combined admission frames");
         }
-        foreach (int size in new[] { 0, 31, 33 })
+        byte[] mapped = PacketCodec.EncodeJoinAck(new JoinAck(1, 2, 3, 1, -2, .5f, GameMaps.ATRIUM, 0x12345678));
+        Require(mapped.Length == 40 && mapped[1] == 37 && mapped[2] == (byte)MessageType.JoinAck &&
+            mapped.AsSpan(3, 32).SequenceEqual(expected.AsSpan(3)) &&
+            mapped.AsSpan(35).SequenceEqual(new byte[] { GameMaps.ATRIUM, 0x12, 0x34, 0x56, 0x78 }), "JoinAck map ID and checksum bytes");
+        JoinAck mappedAck = PacketCodec.DecodeJoinAck(mapped[3..]);
+        Require(mappedAck.MapId == GameMaps.ATRIUM && mappedAck.MapChecksum == 0x12345678 && !mappedAck.IsPhysicsLab &&
+            mappedAck.RoomId == 1 && mappedAck.Z == .5f, "JoinAck map extension round trip");
+        JoinAck legacyAck = PacketCodec.DecodeJoinAck(expected[3..].Append(GameMaps.PHYSICS_LAB).ToArray());
+        Require(legacyAck.IsPhysicsLab && legacyAck.MapChecksum == 0, "Older 33-byte PhysicsLab extension still decodes");
+        byte[] flatExtension = mapped[3..];
+        flatExtension[32] = GameMaps.FLAT;
+        try { PacketCodec.DecodeJoinAck(flatExtension); throw new Exception("Map extension without a map accepted"); }
+        catch (InvalidDataException) { }
+        foreach (int size in new[] { 0, 31, 33, 34, 35, 36, 38 })
         {
             try { PacketCodec.DecodeJoinAck(new byte[size]); throw new Exception("Invalid length accepted"); }
             catch (InvalidDataException) { }

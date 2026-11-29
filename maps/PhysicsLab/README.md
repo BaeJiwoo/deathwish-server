@@ -23,6 +23,6 @@ Blender에서 지형을 수정하고 저장한 뒤 위 명령을 실행한다. [
 
 ## 서버에서 선택하기
 
-방 번호는 1부터 시작하며 가장 큰 번호가 항상 PhysicsLab이다. 서버의 SERVER_ROOM_COUNT가 5이면 1~4번은 평지, 5번은 PhysicsLab이다. 방이 하나면 1번이 PhysicsLab이다.
+방 번호는 1부터 시작하며 기본 설정에서는 가장 큰 번호가 PhysicsLab이다. 서버의 SERVER_ROOM_COUNT가 5이면 1~4번은 Atrium, 5번은 PhysicsLab이다. 방이 하나면 1번이 PhysicsLab이다. `SERVER_ROOM_MAPS`로 방마다 다른 맵을 지정할 수 있다.
 
 빌드에 포함된 JSON을 읽어 오브젝트별로 Bepu 정적 메시 하나를 등록한다. 로컬 좌표로 옮긴 정점과 오브젝트 중심을 함께 사용해 월드 배치를 복원한다. 앞면 순서는 추출 결과를 유지하며 입장 시 원점이 비어 있으면 그곳에, 사용 중이면 주변 바닥에 플레이어의 발을 배치한다. Unity의 SyncTestScene은 입장 응답에 따라 동일한 JSON에서 지형을 표시한다. Play 모드에서 서버에 설정한 방 번호로 접속한 뒤 Capture input을 눌러 WASD로 이동한다.

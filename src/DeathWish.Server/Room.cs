@@ -1,3 +1,5 @@
+using DeathWish.Protocol;
+
 namespace DeathWish.Server;
 
 public sealed class Room
@@ -11,10 +13,10 @@ public sealed class Room
 
     internal Room(int roomId, object sync, int admissionCapacity, int maxCommandsPerTick, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        bool isPhysicsLab = false)
+        byte mapId = GameMaps.FLAT)
     {
         RoomId = roomId;
-        World = new GameWorld(roomId, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, isPhysicsLab);
+        World = new GameWorld(roomId, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId);
         _sync = sync;
     }
 

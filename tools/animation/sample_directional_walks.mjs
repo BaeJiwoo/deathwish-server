@@ -1,13 +1,25 @@
 // Sample original FBX tracks without requiring an editor license.
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
-const [loaderPath, inputDirectory, output] = process.argv.slice(2);
+const [loaderPath, inputDirectory, output, selection = 'walk'] = process.argv.slice(2);
 const { FBXLoader } = await import(pathToFileURL(loaderPath));
 const names = ['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', 'RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase'];
 const directions = ['forward', 'forward right', 'right', 'backward right', 'backward', 'backward left', 'left', 'forward left'];
 const result = [];
-for (const direction of directions) {
-    const bytes = fs.readFileSync(`${inputDirectory}/walk ${direction}.fbx`);
+const groups = selection === 'actions'
+    ? [['run', 'ShooterRun'], ['walk crouching', 'ShooterCrouchWalk'], ['sprint', 'ShooterSprint']]
+    : [['walk', 'ShooterWalk']];
+const sources = groups.flatMap(([prefix, name]) => directions.map(direction => ({
+    direction, source: `${prefix} ${direction}`, resource: name + suffix(direction)
+})));
+if (selection === 'actions') {
+    sources.push({source: 'idle crouching aiming', resource: 'ShooterCrouchIdle'});
+}
+function suffix(direction) {
+    return direction === 'forward' ? '' : direction.split(' ').map(word => word[0].toUpperCase() + word.slice(1)).join('');
+}
+for (const {direction, source, resource} of sources) {
+    const bytes = fs.readFileSync(`${inputDirectory}/${source}.fbx`);
     const model = new FBXLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
     const clip = model.animations[0];
     const tracks = names.map(name => clip.tracks.find(t => t.name === `mixamorig${name}.quaternion`).createInterpolant());
@@ -29,6 +41,6 @@ for (const direction of directions) {
             (position[2] - start[2] - (end[2] - start[2]) * phase) / 100
         ] });
     }
-    result.push({ direction, duration: clip.duration, frames });
+    result.push({ direction, source, resource, duration: clip.duration, frames });
 }
 fs.writeFileSync(output, JSON.stringify(result));

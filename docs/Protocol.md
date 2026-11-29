@@ -10,7 +10,7 @@ The server and MockClient share `DeathWish.Protocol` (.NET Standard 2.1). This r
 | 2 | 1 byte | Message type |
 | 3 | N bytes | Payload |
 
-Maximum payload length is 4096 bytes for ordinary messages. Server-to-client WorldSnapshot (7) permits up to 20,494 bytes, AnimatedWorldSnapshot (17) permits up to 45,082 bytes, GaitWorldSnapshot (18) permits up to 27,670 bytes, AimedGaitWorldSnapshot (20) permits up to 31,766 bytes, and CombatWorldSnapshot (22) permits up to 36,886 bytes. Each supports up to 1,024 players. The inbound server length decoder permits frames up to 4,099 bytes. A complete frame is 3 + N bytes. Header and payload may arrive across multiple reads, and one read may contain multiple frames. Each connection owns a PacketReader. Completed payload arrays belong to the recipient.
+Maximum payload length is 4096 bytes for ordinary messages. Server-to-client WorldSnapshot (7) permits up to 20,494 bytes, AnimatedWorldSnapshot (17) permits up to 45,082 bytes, GaitWorldSnapshot (18) permits up to 27,670 bytes, AimedGaitWorldSnapshot (20) permits up to 31,766 bytes, and combat and locomotion snapshots (22 and 25) permit up to 36,886 bytes. Each supports up to 1,024 players. The inbound server length decoder permits frames up to 4,099 bytes. A complete frame is 3 + N bytes. Header and payload may arrive across multiple reads, and one read may contain multiple frames. Each connection owns a PacketReader. Completed payload arrays belong to the recipient.
 
 ## Message types
 
@@ -30,9 +30,12 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 18 | GaitWorldSnapshot | Server to mode 2 client | Full positional snapshot, server time and ordered gait states |
 | 19 | AimedMoveInput | Client to server | MoveInput payload followed by signed int16 camera yaw and pitch |
 | 20 | AimedGaitWorldSnapshot | Server to mode 3 or 4 client | Positions, server time and ordered gait records with camera yaw and pitch |
-| 21 | ShotFired | Server to other mode 4 or 5 clients in the room | Shooter PlayerId and shot simulation time in microseconds, both positive signed int64 big-endian |
+| 21 | ShotFired | Server to other clients in modes 4 through 7 in the room | Shooter PlayerId and shot simulation time in microseconds, both positive signed int64 big-endian |
 | 22 | CombatWorldSnapshot | Server to mode 5 client | Aimed gait, health and life number for every roster entry |
 | 23 | RenderedCameraRay | Client to server | 48 bytes. Same 24-byte camera geometry as message 9, then three big-endian signed int64 simulation times in microseconds: first snapshot, second snapshot, rendered time |
+| 24 | LocomotionInput | Client to server | 17 bytes. AimedMoveInput followed by one movement button byte |
+| 25 | LocomotionWorldSnapshot | Server to mode 6 or 7 client | CombatWorldSnapshot layout with movement mode in the gait state byte |
+| 26 | DamageTaken | Server to the hit player in mode 7 | Victim life (uint32) and world yaw toward the shooter (int16 centidegrees), both big-endian |
 
 The server processes one queued action per player per fixed tick in arrival order. A grounded jump applies an upward impulse targeting a 1.8 m rise under positive room gravity. The server casts up to 100 m from the authoritative foot position plus camera offset (maximum 8 m), excluding the requesting body.
 
@@ -49,7 +52,7 @@ Existing Echo frames are unchanged. Older endpoints do not support message IDs 3
 | Message | Payload offset | Size | Field |
 | --- | --- | --- | --- |
 | JoinRoomRequest | 0 | 4 bytes | RoomId |
-| JoinRoomRequest | 4 | 1 optional byte | Snapshot mode: `1` for bone poses, `2` for gait, `3` for gait with camera aim, `4` for aimed gait plus remote shot events, or `5` for combat snapshots and remote shot events |
+| JoinRoomRequest | 4 | 1 optional byte | Snapshot mode: `1` for bone poses, `2` for gait, `3` for gait with camera aim, `4` for aimed gait plus remote shot events, `5` for combat, `6` for combat with locomotion modes, or `7` to also receive private incoming damage directions. Modes 4 through 7 receive remote shot events |
 | JoinRoomResponse | 0 | 4 bytes | Requested RoomId, including on failure |
 | JoinRoomResponse | 4 | 1 byte | RoomJoinResult |
 
@@ -140,7 +143,7 @@ All multibyte fields are big-endian. The payload is `22 + 27 × player count` by
 
 ## Camera aim and gait
 
-Unity joins with mode 5 using `JoinCombatRoomAsync`. Modes 3 and 4 receive aimed gait snapshots. Unity sends message 19 at the normal movement input cadence, including at rest. A single sequence number orders the movement and camera sample together. The first 12 payload bytes have the type 6 layout. The final four bytes are signed, big-endian int16 angles in hundredths of a degree.
+Modes 3 and 4 receive aimed gait snapshots. Mode 5 uses `JoinCombatRoomAsync` and adds health and life numbers. Message 19 carries aim with movement input, including at rest. A single sequence number orders the movement and camera sample together. The first 12 payload bytes have the type 6 layout. The final four bytes are signed, big-endian int16 angles in hundredths of a degree.
 
 | Payload offset | Range | Meaning |
 | --- | --- | --- |
@@ -149,11 +152,19 @@ Unity joins with mode 5 using `JoinCombatRoomAsync`. Modes 3 and 4 receive aimed
 
 Type 20 carries the same position roster and server clock as type 18. Each 11-byte player record begins with the seven gait bytes described above, followed by camera yaw at offset 7 and camera pitch at offset 9. Payload length is `22 + 31 × player count` bytes. The direction of travel and the camera heading can differ. A new observer receives current aim with the first snapshot. A player that has never supplied camera aim is shown facing its travel heading with zero pitch.
 
-An admitted client can send type 19 in any snapshot mode. Type 6 and type 19 share the sequence check. A later ordinary movement packet updates movement and retains the last accepted look orientation, as does movement expiry. A camera turn at rest changes neither the player's position nor its walk phase. Shots carry the camera origin offset and forward vector captured at click time in message 9.
+An admitted client can send type 19 in any snapshot mode. Types 6, 19 and 24 share the sequence check. A later ordinary movement packet updates movement and retains the last accepted look orientation, as does movement expiry. A camera turn at rest changes neither the player's position nor its walk phase. Shots carry the camera origin offset and forward vector captured at click time in message 9.
+
+### Locomotion
+
+Mode 6 uses `JoinLocomotionRoomAsync`. Unity uses `JoinCombatFeedbackRoomAsync` for mode 7, which carries the same locomotion snapshots. Each type 24 input includes the sequence, direction and aim from type 19. Byte 16 contains held sprint (bit 0), held crouch (bit 1) and a single dash press (bit 2). All other bits must be zero. The mailbox preserves the first pending dash direction until the world consumes it, even if a later movement sample arrives first. A press with zero movement uses the sampled aim yaw. Held input and unconsumed presses expire after 250 ms.
+
+Type 25 retains the combat layout and the same payload size, `22 + 36 × player count`. At offset 2 in each gait record, bit 0 reports actual movement and bits 1–2 encode walk (0), sprint (1), crouch (2) or dash (3). Bits 3–7 must be zero. A stationary crouched player therefore has state byte 4. Modes 0–5 keep their existing snapshot formats and can share a room with mode 6 clients.
 
 ### Shot feedback
 
-On each accepted camera ray (message 9 or 23), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other mode 4 or 5 player already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
+A confirmed player hit also produces one private message 26 when the victim uses mode 7 and the incoming direction has a horizontal component. The yaw points from the victim toward the shooter, using their positions at the same time as hit detection. If their horizontal positions coincide, the server uses the reverse shot direction. A purely vertical shot at that same horizontal position still deals damage. The receiver matches the life number against its own health record, then subtracts the current camera yaw each rendered frame to place the indicator. Health values still arrive in snapshots.
+
+On each accepted camera ray (message 9 or 23), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other player in modes 4 through 7 already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
 
 The shooter captures the camera ray and visible muzzle before applying its local recoil. Observers use the event to animate the shooter's upper body and rifle. The server owns raycasts throughout.
 
@@ -197,6 +208,10 @@ SERVER_TICK_RATE=30
 ```
 
 Change SERVER_ROOM_COUNT to 10 and restart to create rooms 1 through 10 without rebuilding.
+By default every room except the last uses Atrium and the last room uses PhysicsLab; a single room is PhysicsLab.
+Set `SERVER_ROOM_MAPS` to a comma-separated list such as `Atrium,Flat,PhysicsLab` to choose each room's map
+(case-insensitive). The list alone also sets the room count; with SERVER_ROOM_COUNT both must agree. A blank value keeps the default.
+The startup line lists the map of every room.
 Change SERVER_TICK_RATE to 60 and restart to target 60 world updates per second in every room.
 Address must be an IP literal, port must be 1 through 65535, and room count and tick rate must be
 positive int32 values. Code defaults are 127.0.0.1, 7777, 2 rooms, and 30 Hz. Options are read only
@@ -245,7 +260,7 @@ Exit code 2 indicates socket checks were skipped due to environment permissions.
 
 ## World admission completion (Stage 5)
 
-JoinAck (type 5) has a 32-byte base payload. A flat room sends only the base payload. A PhysicsLab room appends one byte with value 1 at offset 32. Any other extension is invalid. Clients restricted to the original 32-byte format require an update to join PhysicsLab. All integers and IEEE-754
+JoinAck (type 5) has a 32-byte base payload. A flat room sends only the base payload. A room with a map resource appends five bytes: the map ID at offset 32 and the big-endian CRC-32 of the map JSON at offsets 33–36 (37 bytes in total). Map IDs are defined in `GameMaps`: 1 = PhysicsLab, 2 = Atrium. The checksum is the IEEE CRC-32 of the file with CRLF pairs read as LF, so Windows and Unix checkouts match; zero means not provided. Decoders also accept the older 33-byte form (map ID only, checksum treated as zero). A map extension with ID 0 and any other length are invalid. Clients that only understand the 32- or 33-byte forms must be updated before joining a room with a map. All integers and IEEE-754
 binary32 position bits use big-endian byte order. Invalid lengths, nonpositive IDs/ticks, and
 nonfinite coordinates are protocol errors. RoomId is positive int32; PlayerId and ServerTick are positive int64.
 
@@ -257,8 +272,10 @@ nonfinite coordinates are protocol errors. RoomId is positive int32; PlayerId an
 | 20 | 4 | Spawn X, float32 |
 | 24 | 4 | Spawn Y, float32 |
 | 28 | 4 | Spawn Z, float32 |
+| 32 | 1 | Map ID, present only for a room with a map resource |
+| 33 | 4 | Map JSON CRC-32, big-endian, present with the map ID |
 
-Positions use world units (one unit = one meter), +X right, +Y up, +Z forward. The server chooses an available spawn near the origin and sends its foot position in JoinAck. There is no quantization yet. Example for room 1, player 2, tick 3, position (1, -2, 0.5):
+Positions use world units (one unit = one meter), +X right, +Y up, +Z forward. On a map with spawn markers (Atrium) the server picks a marker: unoccupied, then hidden from every living player's eye, then farthest from the nearest living player. Maps without markers use an available spawn near the origin. JoinAck carries the chosen foot position. There is no quantization yet. Example for room 1, player 2, tick 3, position (1, -2, 0.5):
 `00 20 05 00 00 00 01 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 03 3F 80 00 00 C0 00 00 00 3F 00 00 00`.
 
 The first successful JoinRoomResponse is queued before JoinAck, even if the world ticks concurrently.
@@ -394,7 +411,7 @@ Console and Unity use the shared `MovementInput.FromLocalAxes` helper. Local axe
 
 Mode 5 uses the same positions, simulation clock and ordered gait records as mode 4. Each gait record appends current health (uint8, 0 to 100) and a life number (uint32 big-endian, initially 0). A life number increments on respawn, allowing renderers to snap across lives even when a snapshot is skipped.
 
-The server applies 25 damage to the nearest living player hit by a shot. At zero health the player retains their ID and last foot position in the roster. Their physics body and hitboxes are removed. Movement, jumping and firing are disabled for five simulation seconds. Each discarded shot receives a private RaycastResult so the shooter's FIFO stays aligned. At expiry the server creates a fresh body with feet at (0, 0, 0), full health and zero velocity.
+The server applies 25 damage to the nearest living player hit by a shot. At zero health the player retains their ID and last foot position in the roster. Their physics body and hitboxes are removed. Movement, jumping and firing are disabled for five simulation seconds. Each discarded shot receives a private RaycastResult so the shooter's FIFO stays aligned. At expiry the server creates a fresh body with full health and zero velocity, with feet on a spawn marker chosen as for admission, or at (0, 0, 0) on maps without markers. For the first three simulation seconds of the new life the player is spawn-protected: a shot that reaches their hitboxes still stops there and reports `Raycast hit player N at (...), D m [Protected]`, but deals no damage and sends no DamageTaken. Their own shots receive `Raycast rejected: spawn protection` and are neither resolved nor broadcast. Movement and jumping are allowed. Initial admission is not protected.
 
 ### Render-time hit detection
 

@@ -23,16 +23,27 @@ python features/map-generation/verify_arena.py maps/generated/Atrium.json
 python features/map-generation/plot_map.py maps/generated/Atrium.json atrium-plan.png
 ```
 
-### 게임에서 사용하기
+### 게임 리소스로 등록하기
 
-서버 저장소 루트에서 아래처럼 리소스를 선택한 뒤 서버를 시작한다.
+등록된 맵은 `maps/<이름>/<이름>.json` 한 파일을 서버와 Unity가 함께 쓴다. 서버는 빌드할 때 이 파일을 내장하고, [Unity 설치 스크립트](../../integrations/Unity/Install.ps1)는 같은 파일을 클라이언트의 `Resources/Maps/`로 복사한다. 서버는 입장 응답(JoinAck)에 맵 번호와 파일 체크섬을 보낸다. Unity는 그 번호의 맵을 표시하고, 체크섬이 다르면 상태 표시줄에 재설치를 안내한다. 지금 등록된 맵은 PhysicsLab(1)과 Atrium(2)이다.
+
+| 단계 | 명령 또는 위치 |
+| --- | --- |
+| 원본 편집 | 에셋 저장소 `Map/Atrium.blend`, 충돌 메시는 `Collision` 컬렉션 |
+| 내보내기·검사·교체 | `python features/map-generation/publish_map.py Atrium`. Blender 변환과 `verify_arena.py`를 모두 통과해야 `maps/Atrium/Atrium.json`을 바꾼다. |
+| 서버 반영 | 서버를 다시 빌드한다. 방별 맵은 [실행 설정](../../docs/Protocol.md#run)의 `SERVER_ROOM_MAPS`로 정하며, 기본값은 마지막 방만 PhysicsLab이고 나머지는 Atrium이다. |
+| Unity 반영 | `Install.ps1`을 다시 실행한다. 프로토콜 DLL, `SyncTestClient.cs`, 맵 JSON과 `.meta`가 함께 갱신된다. |
+
+새 맵을 등록하려면 `GameMaps.cs`에 번호를 추가하고, 서버 `.csproj`의 내장 리소스, `Install.ps1`과 `integrations/Unity/Resources/Maps/`의 `.meta`, `publish_map.py`의 목록에 같은 이름을 넣는다.
+
+### 등록 전 시험해 보기
+
+`maps/generated/`의 결과물을 등록하지 않고 시험하려면 `DEATHWISH_MAP_PATH`에 파일 경로를 지정한다. 서버와 Unity 모두 이 경로로 **PhysicsLab 방의 지형만** 바꾼다. Unity도 같은 환경변수를 설정한 셸에서 실행해야 하며, 양쪽 파일이 다르면 체크섬 경고가 표시된다.
 
 ```powershell
 $env:DEATHWISH_MAP_PATH = (Resolve-Path maps/generated/Arena.json).Path
 dotnet run --project src/DeathWish.Server -- 127.0.0.1 17779
 ```
-
-Unity도 같은 환경변수를 설정한 프로세스에서 에디터 또는 플레이어를 시작하고 가장 높은 번호의 방에 입장한다. 서버와 클라이언트가 다른 PC라면 동일한 JSON을 양쪽에 복사하고 각 기기에서 파일의 절대 경로를 지정한다. 실행 중 맵을 갱신했다면 양쪽을 재시작한다. 환경변수를 비워 두면 내장 PhysicsLab을 사용한다.
 
 ### 기본 PhysicsLab 재생성
 
@@ -50,7 +61,7 @@ Unity도 같은 환경변수를 설정한 프로세스에서 에디터 또는 �
 | 경고선 생성 | [build_caution_lines.py](build_caution_lines.py) | 내보낼 씬의 가장자리에 경고선을 생성한다. Blender 원본은 그대로 유지한다. |
 | 변환 | [export_map.py](../../tools/physics_lab/export_map.py) | 월드 변환과 축 변환을 적용한 정점·삼각형 |
 | 검증 | [verify_map.py](../../tools/physics_lab/verify_map.py) | 경사로 높이, 발판 구멍, 링 통로, 경고선 검사 |
-| 서버 반영 | [검증된 JSON](../../maps/PhysicsLab/PhysicsLab.json) · [서버 프로젝트](../../src/DeathWish.Server/DeathWish.Server.csproj) · [맵 로더](../../src/DeathWish.Server/Physics/PhysicsLabMap.cs) | 서버를 다시 빌드하면 가장 높은 번호의 방에 충돌 지형 적용 |
+| 서버 반영 | [검증된 JSON](../../maps/PhysicsLab/PhysicsLab.json) · [서버 프로젝트](../../src/DeathWish.Server/DeathWish.Server.csproj) · [맵 로더](../../src/DeathWish.Server/Physics/MapResources.cs) | 서버를 다시 빌드하면 마지막 방에 충돌 지형 적용 |
 | Unity 반영 | [Unity 설치 스크립트](../../integrations/Unity/Install.ps1) · [연동 방법](../../integrations/Unity/README.md) | Unity 프로젝트에 맵 데이터를 반영한 뒤 같은 방에서 표시 확인 |
 
 변환 없이 현재 JSON만 검사하려면 `python tools/physics_lab/verify_map.py maps/PhysicsLab/PhysicsLab.json`을 실행한다. 실제 캐릭터가 경사로를 왕복하는지는 [이동 회귀 검사](../../tests/DeathWish.ConnectionTests/PhysicsLabTraversalTests.cs)에서 다룬다. [좌표계와 JSON 형식](../../maps/PhysicsLab/README.md)

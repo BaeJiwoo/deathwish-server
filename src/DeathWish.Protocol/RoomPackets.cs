@@ -9,16 +9,23 @@ public readonly struct JoinAck
     public float Y { get; }
     public float Z { get; }
 
-    public bool IsPhysicsLab { get; }
+    /// <summary>Room map from <see cref="GameMaps"/>; FLAT when the room has no map resource.</summary>
+    public byte MapId { get; }
+
+    /// <summary>Server-side <see cref="GameMaps.ComputeChecksum"/> of the map JSON, or zero when not provided.</summary>
+    public uint MapChecksum { get; }
+
+    public bool IsPhysicsLab => MapId == GameMaps.PHYSICS_LAB;
 
     public JoinAck(int roomId, long playerId, long serverTick, float x, float y, float z)
-        : this(roomId, playerId, serverTick, x, y, z, false)
+        : this(roomId, playerId, serverTick, x, y, z, GameMaps.FLAT, 0)
     {
     }
 
-    public JoinAck(int roomId, long playerId, long serverTick, float x, float y, float z, bool isPhysicsLab)
+    public JoinAck(int roomId, long playerId, long serverTick, float x, float y, float z, byte mapId, uint mapChecksum)
     {
-        IsPhysicsLab = isPhysicsLab;
+        MapId = mapId;
+        MapChecksum = mapChecksum;
         RoomId = roomId;
         PlayerId = playerId;
         ServerTick = serverTick;
@@ -44,7 +51,9 @@ public enum SnapshotMode : byte
     Gait = 2,
     AimedGait = 3,
     AimedGaitWithShots = 4,
-    Combat = 5
+    Combat = 5,
+    Locomotion = 6,
+    CombatFeedback = 7
 }
 
 public readonly struct JoinRoomRequest

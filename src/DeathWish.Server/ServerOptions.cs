@@ -1,4 +1,5 @@
 using System.Net;
+using DeathWish.Protocol;
 
 namespace DeathWish.Server;
 
@@ -16,9 +17,14 @@ public sealed class ServerOptions
     public int TickRate { get; }
     public float GravityMetersPerSecondSquared { get; }
 
+    /// <summary>Map ID of each room in order, starting with room 1.</summary>
+    public IReadOnlyList<byte> RoomMaps { get; }
+
+    /// <param name="roomMaps">One map ID per room; null selects <see cref="CreateDefaultRoomMaps"/>.</param>
     public ServerOptions(string address = DefaultAddress, int port = DefaultPort,
         int roomCount = DefaultRoomCount, int tickRate = DefaultTickRate,
-        float gravityMetersPerSecondSquared = DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED)
+        float gravityMetersPerSecondSquared = DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
+        IReadOnlyList<byte>? roomMaps = null)
     {
         if (!IPAddress.TryParse(address, out _)) throw new ArgumentException("Expected an IP address.", nameof(address));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
@@ -30,10 +36,26 @@ public sealed class ServerOptions
             throw new ArgumentOutOfRangeException(nameof(gravityMetersPerSecondSquared));
         }
 
+        byte[] maps = roomMaps?.ToArray() ?? CreateDefaultRoomMaps(roomCount).ToArray();
+        if (maps.Length != roomCount) throw new ArgumentException("Expected one map per room.", nameof(roomMaps));
+        if (maps.Any(mapId => !GameMaps.IsKnown(mapId))) throw new ArgumentOutOfRangeException(nameof(roomMaps));
+
         Address = address;
         Port = port;
         RoomCount = roomCount;
         TickRate = tickRate;
         GravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
+        RoomMaps = Array.AsReadOnly(maps);
+    }
+
+    /// <summary>Atrium in every room except the last, which is PhysicsLab. A single room is PhysicsLab.</summary>
+    public static IReadOnlyList<byte> CreateDefaultRoomMaps(int roomCount)
+    {
+        if (roomCount < 1) throw new ArgumentOutOfRangeException(nameof(roomCount));
+
+        var maps = new byte[roomCount];
+        Array.Fill(maps, GameMaps.ATRIUM);
+        maps[^1] = GameMaps.PHYSICS_LAB;
+        return Array.AsReadOnly(maps);
     }
 }

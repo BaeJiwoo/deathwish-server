@@ -263,3 +263,6 @@ Aim uses world-space degrees, positive pitch looks down. Changing aim stops move
 Use `/state` after actions to print the latest gait and drain raycast results and shot events.
 A second MockClient in the same room can use `/state` to observe replicated shots.
 Movement requires refresh and expires on the server. `/wasd` remains the existing movement-only mode.
+### Unity 전투 피드백 검사
+
+클라이언트의 독립 테스트 복사본에 서버의 `tests/UnitySceneChecks/Editor/CombatFeedbackSceneCheck.cs`를 `Assets/Editor` 아래에 넣고 Unity를 `-batchmode -projectPath <테스트 복사본> -executeMethod DeathWish.UnitySceneChecks.CombatFeedbackSceneCheck.Run`으로 실행한다. 이 검사는 서버 연결 없이 피격 방향·부활 처리, 혈관 마스크, 발사음과 발걸음 재생 경로를 확인한다. 실제 플레이 조작 순서는 클라이언트 `docs/Testing.md`의 전투 피드백 항목에 있다.

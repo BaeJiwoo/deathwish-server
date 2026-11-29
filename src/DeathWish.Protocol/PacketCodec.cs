@@ -23,14 +23,20 @@ public enum MessageType : byte
     AimedGaitWorldSnapshot = 20,
     ShotFired = 21,
     CombatWorldSnapshot = 22,
-    RenderedCameraRay = 23
+    RenderedCameraRay = 23,
+    LocomotionInput = 24,
+    LocomotionWorldSnapshot = 25,
+    DamageTaken = 26
 }
 
 public static class PacketCodec
 {
     private const int JOIN_ACK_BASE_SIZE = 32;
     private const int JOIN_ROOM_ID_SIZE = sizeof(int);
-    private const byte PHYSICS_LAB_MAP_ID = 1;
+    private const int JOIN_ACK_MAP_ID_SIZE = 1;
+    private const int JOIN_ACK_MAP_CHECKSUM_SIZE = sizeof(uint);
+    private const int JOIN_ACK_LEGACY_MAP_SIZE = JOIN_ACK_BASE_SIZE + JOIN_ACK_MAP_ID_SIZE;
+    private const int JOIN_ACK_MAP_SIZE = JOIN_ACK_LEGACY_MAP_SIZE + JOIN_ACK_MAP_CHECKSUM_SIZE;
     private const int MOVE_INPUT_PAYLOAD_SIZE = 12;
     private const int MOVE_SEQUENCE_OFFSET = 0;
     private const int MOVE_X_OFFSET = 4;
@@ -57,17 +63,24 @@ public static class PacketCodec
 
     public static string DecodeEcho(byte[] payload) => Encoding.GetString(payload);
 
-    public static byte[] EncodeMoveInput(MoveInput input) => EncodeMovement(input, null);
+    public static byte[] EncodeMoveInput(MoveInput input) => EncodeMovement(input, null, MessageType.MoveInput);
 
-    public static byte[] EncodeAimedMoveInput(MoveInput input, AimAngles aim) => EncodeMovement(input, aim);
+    public static byte[] EncodeAimedMoveInput(MoveInput input, AimAngles aim) => EncodeMovement(input, aim, MessageType.AimedMoveInput);
 
-    private static byte[] EncodeMovement(MoveInput input, AimAngles? aim)
+    public static byte[] EncodeLocomotionInput(MoveInput input, AimAngles aim) => EncodeMovement(input, aim, MessageType.LocomotionInput);
+
+    private static byte[] EncodeMovement(MoveInput input, AimAngles? aim, MessageType type)
     {
         input.Validate();
-        int payloadSize = MOVE_INPUT_PAYLOAD_SIZE + (aim.HasValue ? AimAngles.WIRE_SIZE : 0);
+        bool includesButtons = type == MessageType.LocomotionInput;
+        if (!includesButtons && input.Buttons != MovementButtons.None)
+        {
+            throw new InvalidDataException("Movement buttons require a locomotion input packet.");
+        }
+        int payloadSize = MOVE_INPUT_PAYLOAD_SIZE + (aim.HasValue ? AimAngles.WIRE_SIZE : 0) + (includesButtons ? 1 : 0);
         var frame = new byte[HEADER_SIZE + payloadSize];
         frame[1] = (byte)payloadSize;
-        frame[2] = (byte)(aim.HasValue ? MessageType.AimedMoveInput : MessageType.MoveInput);
+        frame[2] = (byte)type;
         Span<byte> payload = frame.AsSpan(HEADER_SIZE);
         BinaryPrimitives.WriteUInt32BigEndian(payload.Slice(MOVE_SEQUENCE_OFFSET), input.Sequence);
         BinaryPrimitives.WriteInt32BigEndian(payload.Slice(MOVE_X_OFFSET), BitConverter.SingleToInt32Bits(input.X));
@@ -75,6 +88,10 @@ public static class PacketCodec
         if (aim.HasValue)
         {
             aim.Value.Write(payload.Slice(MOVE_INPUT_PAYLOAD_SIZE));
+        }
+        if (includesButtons)
+        {
+            payload[MOVE_INPUT_PAYLOAD_SIZE + AimAngles.WIRE_SIZE] = (byte)input.Buttons;
         }
         return frame;
     }
@@ -92,11 +109,18 @@ public static class PacketCodec
         return ReadMovement(payload);
     }
 
-    private static MoveInput ReadMovement(byte[] payload)
+    public static MoveInput DecodeLocomotionInput(byte[] payload, out AimAngles aim)
+    {
+        ValidatePayloadLength(payload, MOVE_INPUT_PAYLOAD_SIZE + AimAngles.WIRE_SIZE + 1);
+        aim = AimAngles.Read(payload.AsSpan(MOVE_INPUT_PAYLOAD_SIZE));
+        return ReadMovement(payload, (MovementButtons)payload[MOVE_INPUT_PAYLOAD_SIZE + AimAngles.WIRE_SIZE]);
+    }
+
+    private static MoveInput ReadMovement(byte[] payload, MovementButtons buttons = MovementButtons.None)
     {
         var input = new MoveInput(BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(MOVE_SEQUENCE_OFFSET)),
             BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(MOVE_X_OFFSET))),
-            BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(MOVE_Z_OFFSET))));
+            BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(MOVE_Z_OFFSET))), buttons);
         input.Validate();
         return input;
     }
@@ -104,7 +128,7 @@ public static class PacketCodec
     public static byte[] EncodeJoinRoomRequest(JoinRoomRequest request)
     {
         ValidateRoomId(request.RoomId);
-        if (request.Mode > SnapshotMode.Combat)
+        if (request.Mode > SnapshotMode.CombatFeedback)
         {
             throw new InvalidDataException("Unknown snapshot mode.");
         }
@@ -130,7 +154,7 @@ public static class PacketCodec
         if (payload.Length == JOIN_ROOM_ID_SIZE + 1)
         {
             mode = (SnapshotMode)payload[JOIN_ROOM_ID_SIZE];
-            if (mode < SnapshotMode.BonePoses || mode > SnapshotMode.Combat)
+            if (mode < SnapshotMode.BonePoses || mode > SnapshotMode.CombatFeedback)
             {
                 throw new InvalidDataException("Unknown snapshot mode.");
             }
@@ -169,15 +193,17 @@ public static class PacketCodec
     public static byte[] EncodeJoinAck(JoinAck ack)
     {
         ValidateJoinAck(ack);
-        int payloadSize = ack.IsPhysicsLab ? JOIN_ACK_BASE_SIZE + 1 : JOIN_ACK_BASE_SIZE;
+        bool hasMap = ack.MapId != GameMaps.FLAT;
+        int payloadSize = hasMap ? JOIN_ACK_MAP_SIZE : JOIN_ACK_BASE_SIZE;
         byte[] frame = new byte[HEADER_SIZE + payloadSize];
         frame[1] = (byte)payloadSize;
-        if (ack.IsPhysicsLab)
-        {
-            frame[HEADER_SIZE + JOIN_ACK_BASE_SIZE] = PHYSICS_LAB_MAP_ID;
-        }
         frame[2] = (byte)MessageType.JoinAck;
         Span<byte> payload = frame.AsSpan(HEADER_SIZE);
+        if (hasMap)
+        {
+            payload[JOIN_ACK_BASE_SIZE] = ack.MapId;
+            BinaryPrimitives.WriteUInt32BigEndian(payload.Slice(JOIN_ACK_LEGACY_MAP_SIZE), ack.MapChecksum);
+        }
         BinaryPrimitives.WriteInt32BigEndian(payload, ack.RoomId);
         BinaryPrimitives.WriteInt64BigEndian(payload.Slice(4), ack.PlayerId);
         BinaryPrimitives.WriteInt64BigEndian(payload.Slice(12), ack.ServerTick);
@@ -193,14 +219,32 @@ public static class PacketCodec
         {
             throw new ArgumentNullException(nameof(payload));
         }
-        bool isPhysicsLab = payload.Length == JOIN_ACK_BASE_SIZE + 1 && payload[JOIN_ACK_BASE_SIZE] == PHYSICS_LAB_MAP_ID;
-        ValidatePayloadLength(payload, isPhysicsLab ? JOIN_ACK_BASE_SIZE + 1 : JOIN_ACK_BASE_SIZE);
+        byte mapId = GameMaps.FLAT;
+        uint mapChecksum = 0;
+        // 33 bytes is the older PhysicsLab-only extension, which carries no checksum.
+        bool hasMap = payload.Length == JOIN_ACK_LEGACY_MAP_SIZE || payload.Length == JOIN_ACK_MAP_SIZE;
+        if (hasMap)
+        {
+            mapId = payload[JOIN_ACK_BASE_SIZE];
+            if (mapId == GameMaps.FLAT)
+            {
+                throw new InvalidDataException("A JoinAck map extension requires a nonzero map ID.");
+            }
+            if (payload.Length == JOIN_ACK_MAP_SIZE)
+            {
+                mapChecksum = BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(JOIN_ACK_LEGACY_MAP_SIZE));
+            }
+        }
+        else
+        {
+            ValidatePayloadLength(payload, JOIN_ACK_BASE_SIZE);
+        }
         var ack = new JoinAck(BinaryPrimitives.ReadInt32BigEndian(payload),
             BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(4)),
             BinaryPrimitives.ReadInt64BigEndian(payload.AsSpan(12)),
             BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(20))),
             BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(24))),
-            BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(28))), isPhysicsLab);
+            BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(28))), mapId, mapChecksum);
         ValidateJoinAck(ack);
         return ack;
     }
@@ -242,7 +286,8 @@ public static class PacketCodec
             type != MessageType.CameraRay && type != MessageType.RenderedCameraRay && type != MessageType.RaycastResult &&
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
-            type != MessageType.CombatWorldSnapshot)
+            type != MessageType.CombatWorldSnapshot && type != MessageType.LocomotionInput && type != MessageType.LocomotionWorldSnapshot &&
+            type != MessageType.DamageTaken)
             throw new InvalidDataException("Unknown message type.");
     }
 }
@@ -280,7 +325,7 @@ public sealed class PacketReader
                     MessageType.AnimatedWorldSnapshot => AnimatedSnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.GaitWorldSnapshot => GaitSnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.AimedGaitWorldSnapshot => GaitSnapshotCodec.MAX_AIMED_PAYLOAD_LENGTH,
-                    MessageType.CombatWorldSnapshot => GaitSnapshotCodec.MAX_COMBAT_PAYLOAD_LENGTH,
+                    MessageType.CombatWorldSnapshot or MessageType.LocomotionWorldSnapshot => GaitSnapshotCodec.MAX_COMBAT_PAYLOAD_LENGTH,
                     _ => PacketCodec.MAX_PAYLOAD_LENGTH
                 };
                 if (length > maximum)

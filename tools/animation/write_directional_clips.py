@@ -1,6 +1,8 @@
 """Write native Unity clips from sample_directional_walks.mjs JSON.
 
 Usage: python write_directional_clips.py samples.json
+To sample run, sprint and crouch clips, pass "actions" as the final argument
+to sample_directional_walks.mjs after the output JSON path.
 Uses the checked-in forward clip for the verified Bob hierarchy and binding table.
 FBXLoader interpolates FBX keys linearly; Unity's importer may use cubic FBX curves.
 """
@@ -11,8 +13,6 @@ import sys
 import uuid
 
 RESOURCES = Path(__file__).resolve().parents[2] / "integrations/Unity/Resources"
-NAMES = ["ShooterWalk", "ShooterWalkForwardRight", "ShooterWalkRight", "ShooterWalkBackwardRight",
-         "ShooterWalkBackward", "ShooterWalkBackwardLeft", "ShooterWalkLeft", "ShooterWalkForwardLeft"]
 
 def curve(values, path):
     axes = "xyzw"[:len(values[0])]
@@ -34,9 +34,13 @@ def main():
     template = (RESOURCES / "ShooterWalk.anim").read_text()
     rotation_section = template.split("  m_RotationCurves:\n")[1].split("  m_CompressedRotationCurves:")[0]
     paths = re.findall(r"    path: (.+)", rotation_section)
-    assert len(paths) == 9 and len(samples) == 8
-    for index, sample in enumerate(samples):
-        if index == 0:
+    assert len(paths) == 9
+    for sample in samples:
+        name = sample.get("resource")
+        if name is None:
+            direction = sample["direction"]
+            name = "ShooterWalk" + ("" if direction == "forward" else direction.title().replace(" ", ""))
+        if name == "ShooterWalk":
             continue  # Preserve the existing Unity-baked forward asset and its GUID.
         rotations = []
         for bone, path in enumerate(paths):
@@ -51,13 +55,13 @@ def main():
                         "  m_PositionCurves:\n" + curve([f["position"] for f in sample["frames"]],paths[0]), result, flags=re.S)
         result = re.sub(r"  m_EditorCurves:.*?(?=  m_HasGenericRootTransform:)",
                         "  m_EditorCurves: []\n  m_EulerEditorCurves: []\n",result,flags=re.S)
-        result = result.replace("  m_Name: ShooterWalk\n", "  m_Name: " + NAMES[index] + "\n")
-        target = RESOURCES / (NAMES[index] + ".anim")
+        result = result.replace("  m_Name: ShooterWalk\n", "  m_Name: " + name + "\n")
+        target = RESOURCES / (name + ".anim")
         target.write_text(result)
         meta = Path(str(target) + ".meta")
         if not meta.exists():
             meta.write_text("fileFormatVersion: 2\nguid: " + uuid.uuid4().hex + "\nNativeFormatImporter:\n  externalObjects: {}\n  mainObjectFileID: 7400000\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n")
-        print(f"Wrote {target.name}: {sample['direction']}, {len(sample['frames'])} phases")
+        print(f"Wrote {target.name}: {len(sample['frames'])} phases")
 
 if __name__ == "__main__":
     main()

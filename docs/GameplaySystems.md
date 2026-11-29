@@ -81,8 +81,18 @@ Unity와 콘솔 MockClient는 `DeathWish.Protocol.dll`로 패킷 형식을 공�
 
 | 보고 싶은 흐름 | 읽는 순서 |
 | --- | --- |
-| Blender 메시가 서버 지형이 되는 과정 | [export_map.py](../tools/physics_lab/export_map.py) → [PhysicsLabMap.cs](../src/DeathWish.Server/Physics/PhysicsLabMap.cs) |
+| Blender 메시가 서버 지형이 되는 과정 | [export_map.py](../tools/physics_lab/export_map.py) → [MapResources.cs](../src/DeathWish.Server/Physics/MapResources.cs) |
 | Unity 입력이 플레이어 위치가 되는 과정 | [SyncTestClient.cs](../integrations/Unity/SyncTestClient.cs) → [GameChannelHandler.cs](../src/DeathWish.Server/GameChannelHandler.cs) → [MovementMailbox.cs](../src/DeathWish.Server/MovementMailbox.cs) → [GameWorld.cs](../src/DeathWish.Server/GameWorld.cs) → [PlayerPhysicsSimulation.cs](../src/DeathWish.Server/Physics/PlayerPhysicsSimulation.cs) |
 | 서버 보행 상태가 화면의 동작이 되는 과정 | [ServerAnimationView.cs](../integrations/Unity/ServerAnimationView.cs) → [ClipGaitAnimator.cs](../integrations/Unity/ClipGaitAnimator.cs) |
 | 사격 결과가 이펙트와 콘솔 출력이 되는 과정 | [CameraRay.cs](../src/DeathWish.Protocol/CameraRay.cs) → [RaycastFeedback.cs](../integrations/Unity/RaycastFeedback.cs) · [MockClient Program.cs](../mockclient/DeathWish.MockClient.Console/Program.cs) |
 
+### 대시, 앉기, 달리기
+
+| 입력 | 서버 동작 |
+| --- | --- |
+| WASD | 기본 이동 속도는 5 m/s다. |
+| 왼쪽 Shift + WASD | 키를 누르는 동안 8 m/s로 달린다. |
+| 왼쪽 Ctrl | 발 위치를 유지하며 앉는다. 앉은 상태에서 WASD를 누르면 2.5 m/s로 이동한다. 키를 놓아도 머리 위 공간이 부족하면 앉은 자세를 유지한다. |
+| 왼쪽 Alt | 입력 순간의 이동 방향으로 0.2초 동안 15 m/s로 대시한다. 방향키를 누르지 않았으면 조준 방향의 수평 성분을 사용한다. 장애물이 없을 때 이동 거리는 3 m이며 다음 대시는 시작 시점에서 1초 후 가능하다. |
+
+앉기가 달리기와 대시보다 우선한다. 앉은 상태에서는 점프할 수 없다. 서버가 실제 이동과 자세를 스냅숏으로 보내면, Unity가 그 상태로 캐릭터와 어깨 카메라를 표시한다. 서버는 발사자가 화면에서 봤던 과거 시점의 자세를 사용해 앉은 상대의 피격 위치를 계산한다.

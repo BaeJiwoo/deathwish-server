@@ -14,11 +14,96 @@ internal static partial class AnimationWorldTests
 
     internal static void Run()
     {
+        VerifyLocomotion();
+        VerifyCrouchedTargetRewind();
+        VerifyDamageBearing();
         VerifyRenderedShots();
         VerifyCombatLifecycle();
         VerifyWorldSnapshots();
         VerifyBlockedWalking();
         Console.WriteLine("PASS server animation: opt-in and legacy snapshots, movement/idle, phase, time, OBBs, wall and departure");
+    }
+
+    private static void VerifyLocomotion()
+    {
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), roomMaps: [GameMaps.FLAT]);
+        GameWorld world = rooms.GetWorlds()[0];
+        var actor = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            Join(actor, world, SnapshotMode.Locomotion);
+            uint sequence = 0;
+            void Set(float x, float z, MovementButtons buttons, short yaw = 0) => actor.WriteInbound(Unpooled.WrappedBuffer(
+                PacketCodec.EncodeLocomotionInput(new MoveInput(sequence++, x, z, buttons), new AimAngles(yaw, 0))));
+            Vector3 Position() => world.GetPlayers().Single().Position;
+
+            Set(1, 1, MovementButtons.Sprint);
+            Tick(world, 3);
+            Require(Math.Abs(Position().Length() - 0.8f) < 0.005f, "Diagonal sprint covers 0.8 m in 100 ms");
+            Vector3 start = Position();
+            Set(1, 0, MovementButtons.Crouch | MovementButtons.Sprint | MovementButtons.Dash);
+            actor.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeJump()));
+            Tick(world, 3);
+            Require(Vector3.Distance(Position(), start + Vector3.UnitX * 0.25f) < 0.005f,
+                "Crouch speed overrides sprint and prevents dash and jump");
+            start = Position();
+            Set(0, 0, MovementButtons.Dash, EAST_YAW_CENTIDEGREES);
+            Tick(world, 1);
+            Set(0, 1, MovementButtons.None);
+            Tick(world, 5);
+            Require(Vector3.Distance(Position(), start + Vector3.UnitX * 3f) < 0.005f,
+                "An idle dash uses aim and travels exactly three meters despite a mid-dash turn");
+            start = Position();
+            Set(0, 0, MovementButtons.Dash);
+            Tick(world, 24);
+            Require(Vector3.Distance(Position(), start) < 0.005f,
+                "A cooldown press cannot restart the dash and is not queued for later");
+            Set(-1, 0, MovementButtons.Dash);
+            Tick(world, 6);
+            Require(Vector3.Distance(Position(), start - Vector3.UnitX * 3f) < 0.005f,
+                $"A fresh dash at the cooldown boundary uses movement direction: start={start} end={Position()}");
+            Console.WriteLine("PASS authoritative locomotion: normalized sprint, crouch override, locked dash, distance and cooldown");
+        }
+        finally
+        {
+            actor.FinishAndReleaseAll();
+            world.Shutdown();
+        }
+    }
+
+    private static void VerifyCrouchedTargetRewind()
+    {
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), roomMaps: [GameMaps.FLAT]);
+        GameWorld world = rooms.GetWorlds()[0];
+        var shooter = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var target = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            JoinAck a = Join(shooter, world, SnapshotMode.Locomotion);
+            JoinAck b = Join(target, world, SnapshotMode.Locomotion);
+            world.Tick(TICK_SECONDS);
+            target.WriteInbound(Unpooled.WrappedBuffer(PacketCodec.EncodeLocomotionInput(
+                new MoveInput(0, 0, 0, MovementButtons.Crouch), new AimAngles(0, 0))));
+            Tick(world, 3);
+            var headOffset = new Vector3(0, 1.65f, 0);
+            var direction = Vector3.Normalize(new Vector3(b.X - a.X, 0, b.Z - a.Z));
+            string standing = FireRendered(world, shooter, headOffset, direction, At(100_000));
+            string crouching = FireRendered(world, shooter, headOffset, direction, At(200_000));
+            var midway = new ShotViewTime(100_000, 200_000, 150_000);
+            string transition = FireRendered(world, shooter, headOffset - Vector3.UnitY *
+                (AnimationRig.CROUCH_DROP_METERS / 2), direction, midway);
+            Require(standing.EndsWith("[Head]") && crouching == "Raycast miss" && transition.EndsWith("[Head]"),
+                "Rewound head height follows standing, crouching and the interpolated transition");
+            Console.WriteLine("PASS crouch hitboxes: historical standing head hit, crouch miss, interpolated head hit");
+        }
+        finally
+        {
+            shooter.FinishAndReleaseAll();
+            target.FinishAndReleaseAll();
+            world.Shutdown();
+        }
     }
 
     private static void VerifyCombatLifecycle()

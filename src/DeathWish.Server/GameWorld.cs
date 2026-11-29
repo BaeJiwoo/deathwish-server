@@ -11,16 +11,24 @@ public sealed class GameWorld
 {
     private const int SHOT_DAMAGE = 25;
     private const long RESPAWN_DELAY_MICROSECONDS = 5_000_000;
+    // After a respawn the player neither takes damage nor fires for this long.
+    internal const long SPAWN_PROTECTION_MICROSECONDS = 3_000_000;
     private const double SNAPSHOT_INTERVAL_SECONDS = 0.1;
     private const double MICROSECONDS_PER_SECOND = 1_000_000;
     private const float FLOOR_SIDE_LENGTH_METERS = 100f;
     private const float MIN_WALK_SPEED_METERS_PER_SECOND = 0.05f;
+    private const float POSITION_TOLERANCE_METERS = 0.00001f;
     private const float CENTIDEGREES_PER_RADIAN = 18_000f / MathF.PI;
     private const int SPAWN_MIN_X_METERS = -7;
     private const int SPAWN_MAX_X_METERS = 24;
     private const int SPAWN_MIN_ABS_Z_METERS = 2;
     private const int SPAWN_MAX_ABS_Z_METERS = 24;
     internal const float MOVEMENT_SPEED_METERS_PER_SECOND = 5f;
+    internal const float SPRINT_SPEED_METERS_PER_SECOND = 8f;
+    internal const float CROUCH_SPEED_METERS_PER_SECOND = 2.5f;
+    internal const float DASH_SPEED_METERS_PER_SECOND = 15f;
+    internal const long DASH_DURATION_MICROSECONDS = 200_000;
+    internal const long DASH_COOLDOWN_MICROSECONDS = 1_000_000;
     internal const int DEFAULT_ADMISSION_CAPACITY = 1024;
     internal const int DEFAULT_MAX_COMMANDS_PER_TICK = 128;
 
@@ -34,8 +42,15 @@ public sealed class GameWorld
     private static readonly float HitboxReachSquared = CalculateHitboxReachSquared();
 
     private readonly Dictionary<WorldAdmission, WorldPlayer> _players = new();
-    private readonly bool _isPhysicsLab;
     private PlayerPhysicsSimulation? _physics;
+    private readonly IReadOnlyList<Vector3> _mapSpawns = Array.Empty<Vector3>();
+    private int _spawnRotation;
+
+    /// <summary>
+    /// When false, joins and respawns ignore the map's spawn markers and use the origin search, as maps without
+    /// markers do. Tests that script a walk from the origin turn it off; servers leave it on.
+    /// </summary>
+    internal bool UsesMapSpawns { get; set; } = true;
     private readonly int _maxCommandsPerTick;
     private readonly float _gravityMetersPerSecondSquared;
     private PlayerState[] _publishedPlayers = Array.Empty<PlayerState>();
@@ -55,10 +70,16 @@ public sealed class GameWorld
     /// <summary>World-owned colliders. After startup only the owning world loop may access them.</summary>
     internal IReadOnlyList<Collider> Colliders { get; }
 
+    /// <summary>The room's map from <see cref="GameMaps"/>, sent to clients in JoinAck.</summary>
+    internal byte MapId { get; }
+
+    /// <summary>Checksum of the loaded map JSON; zero for a flat room.</summary>
+    internal uint MapChecksum { get; }
+
     internal GameWorld(int roomId, int admissionCapacity = DEFAULT_ADMISSION_CAPACITY,
         int maxCommandsPerTick = DEFAULT_MAX_COMMANDS_PER_TICK, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        bool isPhysicsLab = false)
+        byte mapId = GameMaps.FLAT)
     {
         if (roomId < 1)
         {
@@ -72,10 +93,18 @@ public sealed class GameWorld
         _maxCommandsPerTick = maxCommandsPerTick;
         _gravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
         Commands = new WorldCommandQueue(admissionCapacity, timeProvider);
-        _isPhysicsLab = isPhysicsLab;
-        Colliders = isPhysicsLab
-            ? PhysicsLabMap.LoadColliders()
-            : [new PlaneCollider(Vector3.Zero, FLOOR_SIDE_LENGTH_METERS, FLOOR_SIDE_LENGTH_METERS)];
+        MapId = mapId;
+        if (mapId == GameMaps.FLAT)
+        {
+            Colliders = [new PlaneCollider(Vector3.Zero, FLOOR_SIDE_LENGTH_METERS, FLOOR_SIDE_LENGTH_METERS)];
+        }
+        else
+        {
+            MapResource map = MapResources.Load(mapId);
+            Colliders = map.Colliders;
+            MapChecksum = map.Checksum;
+            _mapSpawns = map.Spawns;
+        }
     }
 
     /// <summary>Creates a simulation from the room's static geometry and gravity. The caller owns and disposes it.</summary>
@@ -137,12 +166,12 @@ public sealed class GameWorld
                     }
                     long playerId = checked(_lastPlayerId + 1);
                     _physics ??= CreatePhysicsSimulation();
-                    Vector3 spawn = FindSpawnPosition();
+                    Vector3 spawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? FindSpawnPosition() : FindSpawnPosition();
                     BodyHandle body = _physics.AddPlayer(spawn);
                     _players.Add(admission, new WorldPlayer(body, new PlayerState(playerId, admission.Session.SessionId, spawn)));
                     _lastPlayerId = playerId;
                     changed = true;
-                    admission.Session.Send(PacketCodec.EncodeJoinAck(new JoinAck(RoomId, playerId, completedTick, spawn.X, spawn.Y, spawn.Z, _isPhysicsLab)));
+                    admission.Session.Send(PacketCodec.EncodeJoinAck(new JoinAck(RoomId, playerId, completedTick, spawn.X, spawn.Y, spawn.Z, MapId, MapChecksum)));
                     break;
                 case WorldCommandType.Leave:
                     if (_players.Remove(admission, out WorldPlayer? leaving))
@@ -195,6 +224,30 @@ public sealed class GameWorld
 
         // Publish completion after simulation work; readers do not acquire ownership of world state.
         Interlocked.Exchange(ref _currentTick, completedTick);
+    }
+
+    /// <summary>
+    /// A map spawn chosen by <see cref="SpawnSelector"/> against the living players, or null when players occupy
+    /// every spawn. Only the world loop may call this, and the physics simulation must exist.
+    /// </summary>
+    private Vector3? ChooseMapSpawn()
+    {
+        Vector3[] living = _players.Values.Where(player => player.State.IsAlive).Select(player => player.State.Position).ToArray();
+        int index = SpawnSelector.Select(_mapSpawns, living, HasTerrainLineOfSight, _spawnRotation);
+        _spawnRotation = (_spawnRotation + 1) % _mapSpawns.Count;
+        return index >= 0 ? _mapSpawns[index] : null;
+    }
+
+    private bool HasTerrainLineOfSight(Vector3 from, Vector3 to)
+    {
+        Vector3 offset = to - from;
+        float distanceMeters = offset.Length();
+        if (distanceMeters < 1e-3f)
+        {
+            return true;
+        }
+        float? hitMeters = _physics!.CastTerrainRay(from, offset / distanceMeters);
+        return hitMeters is null || hitMeters.Value >= distanceMeters;
     }
 
     private Vector3 FindSpawnPosition()
@@ -263,6 +316,7 @@ public sealed class GameWorld
         byte[]? gaitFrame = null;
         byte[]? aimedGaitFrame = null;
         byte[]? combatFrame = null;
+        byte[]? locomotionFrame = null;
         long timeMicroseconds = SimulationTimeMicroseconds;
         foreach (var pair in activePlayers)
         {
@@ -276,6 +330,7 @@ public sealed class GameWorld
             {
                 byte[] frame = admission.Mode switch
                 {
+                    SnapshotMode.Locomotion or SnapshotMode.CombatFeedback => locomotionFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Locomotion),
                     SnapshotMode.Combat => combatFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Combat),
                     SnapshotMode.Gait => gaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Gait),
                     SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => aimedGaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.AimedGait),
@@ -297,10 +352,16 @@ public sealed class GameWorld
             double cycles = player.WalkPhaseSeconds / AnimationRig.WALK_DURATION_SECONDS;
             uint phase = unchecked((uint)(ulong)(cycles * GaitPlayer.PHASE_UNITS_PER_CYCLE));
             AimAngles aim = player.Aim ?? new AimAngles(player.YawCentidegrees, 0);
-            gait[index] = new GaitPlayer(player.State.PlayerId, player.YawCentidegrees, player.IsWalking, phase, aim, player.State.Health, player.State.Life);
+            gait[index] = new GaitPlayer(player.State.PlayerId, player.YawCentidegrees, player.IsWalking, phase, aim,
+                player.State.Health, player.State.Life, player.Mode);
         }
         var snapshot = new GaitWorldSnapshot(positions, timeMicroseconds, gait);
-        return mode == SnapshotMode.Combat ? GaitSnapshotCodec.EncodeCombat(snapshot) : GaitSnapshotCodec.Encode(snapshot, mode == SnapshotMode.AimedGait);
+        return mode switch
+        {
+            SnapshotMode.Locomotion => GaitSnapshotCodec.EncodeLocomotion(snapshot),
+            SnapshotMode.Combat => GaitSnapshotCodec.EncodeCombat(snapshot),
+            _ => GaitSnapshotCodec.Encode(snapshot, mode == SnapshotMode.AimedGait)
+        };
     }
 
     private static byte[] EncodeAnimationSnapshot(WorldSnapshot positions, KeyValuePair<WorldAdmission, WorldPlayer>[] activePlayers,
@@ -332,8 +393,9 @@ public sealed class GameWorld
                 continue;
             }
 
-            Vector3 velocity = admission.Movement.GetDirection(out AimAngles? aim) * MOVEMENT_SPEED_METERS_PER_SECOND;
+            Vector3 direction = admission.Movement.GetDirection(out AimAngles? aim, out MovementButtons buttons, out Vector3? dash);
             player.Aim = aim;
+            Vector3 velocity = GetMovementVelocity(player, direction, buttons, dash, deltaTimeSeconds);
             player.HasMovementIntent = velocity != Vector3.Zero;
             _physics.SetHorizontalVelocity(player.Body, velocity.X, velocity.Z);
             if (player.IsJumping && _physics.GetMotion(player.Body).VerticalVelocityMetersPerSecond <= 0 &&
@@ -353,11 +415,16 @@ public sealed class GameWorld
             }
             if (admission.Movement.TryTakeAction(out CameraRay? ray))
             {
-                if (ray.HasValue)
+                if (ray.HasValue && IsSpawnProtected(player))
+                {
+                    admission.Session.Send(ActionCodec.EncodeResult("Raycast rejected: spawn protection"));
+                }
+                else if (ray.HasValue)
                 {
                     changed |= ResolveShot(admission, player, ray.Value);
                 }
-                else if (!player.IsJumping && _gravityMetersPerSecondSquared > 0 && _physics.HasGroundSupport(player.Body))
+                else if (player.Mode != LocomotionMode.Crouch && !player.IsJumping &&
+                    _gravityMetersPerSecondSquared > 0 && _physics.HasGroundSupport(player.Body))
                 {
                     _physics.ApplyJumpImpulse(player.Body, _gravityMetersPerSecondSquared, deltaTimeSeconds);
                     player.IsJumping = true;
@@ -387,23 +454,62 @@ public sealed class GameWorld
                 }
                 if (SimulationTimeMicroseconds >= player.RespawnAtMicroseconds)
                 {
-                    // Insert after physics so the first published foot position is exactly the origin.
-                    player.Body = _physics.AddPlayer(Vector3.Zero);
-                    player.State = player.State with { Position = Vector3.Zero, Health = GaitPlayer.MAX_HEALTH, Life = player.State.Life + 1 };
+                    // Insert after physics so the first published foot position is exactly the spawn point.
+                    // Maps without spawn markers keep the original respawn at the origin.
+                    Vector3 respawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? Vector3.Zero : Vector3.Zero;
+                    player.Body = _physics.AddPlayer(respawn);
+                    player.State = player.State with { Position = respawn, Health = GaitPlayer.MAX_HEALTH, Life = player.State.Life + 1 };
+                    player.ProtectedUntilMicroseconds = SimulationTimeMicroseconds + SPAWN_PROTECTION_MICROSECONDS;
                     changed = true;
                 }
                 continue;
             }
 
             Vector3 position = _physics.GetMotion(player.Body).FootPositionMeters;
-            UpdateAnimation(player, position - player.State.Position, deltaTimeSeconds);
-            if (position != player.State.Position)
+            Vector3 travel = position - player.State.Position;
+            UpdateAnimation(player, travel, deltaTimeSeconds);
+            // Ignore micrometer-scale contact solver jitter at rest, including a player newly placed on the floor.
+            if (travel.LengthSquared() > POSITION_TOLERANCE_METERS * POSITION_TOLERANCE_METERS)
             {
                 player.State = player.State with { Position = position };
                 changed = true;
             }
         }
         return changed;
+    }
+
+    private Vector3 GetMovementVelocity(WorldPlayer player, Vector3 direction, MovementButtons buttons,
+        Vector3? dash, float deltaTimeSeconds)
+    {
+        if (_physics!.SetCrouched(player.Body, (buttons & MovementButtons.Crouch) != 0))
+        {
+            player.DashEndsAtMicroseconds = 0;
+            player.Mode = LocomotionMode.Crouch;
+            return direction * CROUCH_SPEED_METERS_PER_SECOND;
+        }
+
+        bool isSprinting = direction != Vector3.Zero && (buttons & MovementButtons.Sprint) != 0;
+        player.Mode = isSprinting ? LocomotionMode.Sprint : LocomotionMode.Walk;
+        Vector3 normalVelocity = direction * (isSprinting ? SPRINT_SPEED_METERS_PER_SECOND : MOVEMENT_SPEED_METERS_PER_SECOND);
+        long tickStart = (long)Math.Round((_simulationTimeSeconds - deltaTimeSeconds) * MICROSECONDS_PER_SECOND);
+        if (dash is Vector3 requestedDirection && tickStart >= player.NextDashAtMicroseconds)
+        {
+            float yaw = (player.Aim?.YawCentidegrees ?? player.YawCentidegrees) / CENTIDEGREES_PER_RADIAN;
+            player.DashDirection = requestedDirection.LengthSquared() > 0f
+                ? Vector3.Normalize(requestedDirection) : new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
+            player.DashEndsAtMicroseconds = tickStart + DASH_DURATION_MICROSECONDS;
+            player.NextDashAtMicroseconds = tickStart + DASH_COOLDOWN_MICROSECONDS;
+        }
+        long remainingMicroseconds = player.DashEndsAtMicroseconds - tickStart;
+        if (remainingMicroseconds <= 0)
+        {
+            return normalVelocity;
+        }
+
+        // Weight the last partial tick so dash distance stays independent of the server tick rate.
+        float dashFraction = (float)Math.Min(1, remainingMicroseconds / (deltaTimeSeconds * MICROSECONDS_PER_SECOND));
+        player.Mode = LocomotionMode.Dash;
+        return Vector3.Lerp(normalVelocity, player.DashDirection * DASH_SPEED_METERS_PER_SECOND, dashFraction);
     }
 
     private static void UpdateAnimation(WorldPlayer player, Vector3 travel, float deltaTimeSeconds)
@@ -441,6 +547,8 @@ public sealed class GameWorld
         float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction);
         float closest = terrainDistance ?? float.PositiveInfinity;
         WorldPlayer? target = null;
+        WorldAdmission? targetAdmission = null;
+        Vector3 targetFeet = default;
         int hitBone = 0;
         Span<RigidPose> boxes = stackalloc RigidPose[AnimationRig.BONE_COUNT];
         foreach ((WorldAdmission admission, WorldPlayer candidate) in _players)
@@ -482,6 +590,8 @@ public sealed class GameWorld
                 {
                     closest = distance;
                     target = candidate;
+                    targetAdmission = admission;
+                    targetFeet = feet;
                     hitBone = index;
                 }
             }
@@ -493,9 +603,21 @@ public sealed class GameWorld
             Vector3 point = origin + ray.Direction * closest;
             string name = target != null ? $"player {target.State.PlayerId}" : "terrain";
             result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {closest:F2} m");
-            if (target != null)
+            if (target != null && IsSpawnProtected(target))
+            {
+                // The protected body still stops the shot so nothing behind it is hit, but it takes no damage.
+                result += " [Protected]";
+                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={target.State.PlayerId} zone=Protected");
+                target = null;
+            }
+            else if (target != null)
             {
                 ApplyShotDamage(target);
+                if (targetAdmission?.Mode == SnapshotMode.CombatFeedback &&
+                    TryGetIncomingYaw(shooterFeet - targetFeet, ray.Direction, out short incomingYaw))
+                {
+                    targetAdmission.Session.Send(ActionCodec.EncodeDamageTaken(new DamageTaken(target.State.Life, incomingYaw)));
+                }
                 string bone = AnimationRig.Bones[hitBone].Name;
                 string zone = bone == "Head" ? "Head" : "Body";
                 result += $" [{zone}]";
@@ -506,6 +628,26 @@ public sealed class GameWorld
         BroadcastShot(firingAdmission, shooter.State.PlayerId);
         return target != null;
     }
+
+    private static bool TryGetIncomingYaw(Vector3 towardShooter, Vector3 shotDirection, out short yawCentidegrees)
+    {
+        const float MIN_DIRECTION_LENGTH_SQUARED = 0.000001f;
+        var direction = new Vector2(towardShooter.X, towardShooter.Z);
+        if (direction.LengthSquared() < MIN_DIRECTION_LENGTH_SQUARED)
+        {
+            // Overlapping XZ positions can occur after respawn or while crossing. Use the incoming trajectory.
+            direction = new Vector2(-shotDirection.X, -shotDirection.Z);
+        }
+        if (direction.LengthSquared() < MIN_DIRECTION_LENGTH_SQUARED)
+        {
+            yawCentidegrees = 0;
+            return false;
+        }
+        yawCentidegrees = (short)MathF.Round(MathF.Atan2(direction.X, direction.Y) * CENTIDEGREES_PER_RADIAN);
+        return true;
+    }
+
+    private bool IsSpawnProtected(WorldPlayer player) => SimulationTimeMicroseconds < player.ProtectedUntilMicroseconds;
 
     private void ApplyShotDamage(WorldPlayer target)
     {
@@ -518,6 +660,9 @@ public sealed class GameWorld
             target.IsWalking = false;
             target.HasMovementIntent = false;
             target.IsJumping = false;
+            target.Mode = LocomotionMode.Walk;
+            target.DashEndsAtMicroseconds = 0;
+            target.NextDashAtMicroseconds = 0;
             target.WalkPhaseSeconds = 0;
             target.YawCentidegrees = 0;
             target.Aim = null;
@@ -545,7 +690,7 @@ public sealed class GameWorld
         byte[]? frame = null;
         foreach (WorldAdmission observer in _players.Keys)
         {
-            if (observer != shooter && observer.Mode is (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat) &&
+            if (observer != shooter && observer.Mode is (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat or SnapshotMode.Locomotion or SnapshotMode.CombatFeedback) &&
                 !observer.IsDeparted && !observer.Session.IsDisconnected)
             {
                 // The shooter already predicted the animation. Remote shots use the reliable FIFO, not the snapshot slot.
@@ -576,10 +721,16 @@ public sealed class GameWorld
         internal bool IsJumping { get; set; }
         internal bool HasMovementIntent { get; set; }
         internal bool IsWalking { get; set; }
+        internal LocomotionMode Mode { get; set; }
+        internal Vector3 DashDirection { get; set; }
+        internal long DashEndsAtMicroseconds { get; set; }
+        internal long NextDashAtMicroseconds { get; set; }
         internal double WalkPhaseSeconds { get; set; }
         internal short YawCentidegrees { get; set; }
         internal AimAngles? Aim { get; set; }
         internal long RespawnAtMicroseconds { get; set; }
+        /// <summary>Simulation time when respawn protection ends; zero (never protected) until the first respawn.</summary>
+        internal long ProtectedUntilMicroseconds { get; set; }
         internal BodyHandle Body { get; set; } = body;
         internal PlayerState State { get; set; } = state;
         internal ShotPoseHistory ShotHistory { get; } = new();
@@ -600,7 +751,7 @@ public sealed class GameWorld
                 int twist = IsWalking ? Math.Clamp(relativeYaw, -MAX_HIP_TWIST_CENTIDEGREES, MAX_HIP_TWIST_CENTIDEGREES) : 0;
                 hipYaw = (short)WrapYaw(aim.YawCentidegrees + twist);
             }
-            return new ShotPose(State.Position, hipYaw, phase, IsWalking, Aim);
+            return new ShotPose(State.Position, hipYaw, phase, IsWalking, Aim, Mode == LocomotionMode.Crouch);
         }
 
         private static int WrapYaw(int yaw) =>

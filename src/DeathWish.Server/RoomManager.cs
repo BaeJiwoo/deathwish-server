@@ -11,21 +11,29 @@ public sealed class RoomManager
     private readonly Dictionary<Guid, Membership> _membership = new();
     private bool _accepting = true;
 
+    /// <summary>Creates flat rooms with PhysicsLab in the last room. The server process passes ServerOptions.RoomMaps instead.</summary>
     public RoomManager(SessionManager sessions, int roomCount = ServerOptions.DefaultRoomCount)
         : this(sessions, roomCount, GameWorld.DEFAULT_ADMISSION_CAPACITY, GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK) { }
 
     internal RoomManager(SessionManager sessions, int roomCount, int admissionCapacity, int maxCommandsPerTick,
-        TimeProvider? timeProvider = null, float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED)
+        TimeProvider? timeProvider = null, float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
+        IReadOnlyList<byte>? roomMaps = null)
     {
         ArgumentNullException.ThrowIfNull(sessions);
         if (roomCount < 1) throw new ArgumentOutOfRangeException(nameof(roomCount));
+        if (roomMaps is not null && roomMaps.Count != roomCount)
+        {
+            throw new ArgumentException("Expected one map per room.", nameof(roomMaps));
+        }
 
         _sessions = sessions;
         _rooms = new Dictionary<int, Room>(roomCount);
         for (int index = 0; index < roomCount; index++)
         {
             int roomId = index + 1;
-            _rooms.Add(roomId, new Room(roomId, _sync, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, roomId == roomCount));
+            // Without an explicit layout, keep the test layout: flat rooms and PhysicsLab last.
+            byte mapId = roomMaps?[index] ?? (roomId == roomCount ? GameMaps.PHYSICS_LAB : GameMaps.FLAT);
+            _rooms.Add(roomId, new Room(roomId, _sync, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId));
         }
     }
 

@@ -74,22 +74,47 @@ for ($attempt = 0; $attempt -lt 2; $attempt++) {
     $artFiles = (Get-ChildItem (Join-Path $repo 'integrations/Unity/Resources/HeldRifleArt') -File -Recurse) | ForEach-Object {
         $_.FullName.Substring((Join-Path $repo 'integrations/Unity').Length + 1)
     }
+    $clips = @('ShooterStand', 'ShooterCrouchIdle') + @(foreach ($group in 'ShooterWalk', 'ShooterRun', 'ShooterCrouchWalk', 'ShooterSprint') {
+        foreach ($direction in '', 'ForwardRight', 'Right', 'BackwardRight', 'Backward', 'BackwardLeft', 'Left', 'ForwardLeft') {
+            $group + $direction
+        }
+    })
+    $clipFiles = foreach ($clip in $clips) {
+        "Resources/$clip.anim"
+        "Resources/$clip.anim.meta"
+    }
     foreach ($relative in @('SyncTestClient.cs', 'SyncTestClient.cs.meta', 'Scenes/SyncTestScene.unity.meta',
-        'RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
+        'Resources/CombatSounds.meta', 'Resources/CombatSounds/Rifle.wav', 'Resources/CombatSounds/Rifle.wav.meta',
+        'Resources/CombatSounds/Step1.wav', 'Resources/CombatSounds/Step1.wav.meta',
+        'Resources/CombatSounds/Step2.wav', 'Resources/CombatSounds/Step2.wav.meta',
+        'Resources/CombatSounds/Step3.wav', 'Resources/CombatSounds/Step3.wav.meta',
+        'RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'PrototypePostProcess.cs', 'PrototypePostProcess.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
         'CrosshairHitFeedback.cs', 'CrosshairHitFeedback.cs.meta',
+        'CombatAudio.cs', 'CombatAudio.cs.meta', 'DamageScreenFeedback.cs', 'DamageScreenFeedback.cs.meta',
+        'DamageVignetteGraphic.cs', 'DamageVignetteGraphic.cs.meta',
         'ServerAnimationView.cs', 'ServerAnimationView.cs.meta',
         'ShooterAimView.cs', 'ShooterAimView.cs.meta',
-        'ClipGaitAnimator.cs', 'ClipGaitAnimator.cs.meta', 'Resources/ShooterWalk.anim', 'Resources/ShooterWalk.anim.meta',
-        'Resources/ShooterStand.anim', 'Resources/ShooterStand.anim.meta',
+        'ClipGaitAnimator.cs', 'ClipGaitAnimator.cs.meta',
         'Resources/ShooterAimPose.json', 'Resources/ShooterAimPose.json.meta',
         'Resources/CharacterMatte.mat', 'Resources/CharacterMatte.mat.meta',
         'Resources/HeldRifle.prefab', 'Resources/HeldRifle.prefab.meta', 'Resources/HeldRifleArt.meta',
         'Resources/ShotFeedback.shader', 'Resources/ShotFeedback.shader.meta',
-        'Resources/SyncTestWorld.shader', 'Resources/SyncTestWorld.shader.meta') + $artFiles) {
+        'Resources/SyncTestWorld.shader', 'Resources/SyncTestWorld.shader.meta',
+        'Resources/PanoramaSky.shader', 'Resources/PanoramaSky.shader.meta', 'Resources/PrototypePost.shader', 'Resources/PrototypePost.shader.meta',
+        'Resources/SkyPanorama.jpg', 'Resources/SkyPanorama.jpg.meta',
+        'Resources/PrototypeWall.png', 'Resources/PrototypeWall.png.meta', 'Resources/PrototypeFloor.png', 'Resources/PrototypeFloor.png.meta',
+        'Resources/PrototypeSlope.png', 'Resources/PrototypeSlope.png.meta',
+        'Resources/Maps.meta', 'Resources/Maps/PhysicsLab.json.meta', 'Resources/Maps/Atrium.json.meta') + $artFiles + $clipFiles) {
         $sourceHash = (Get-FileHash (Join-Path $repo "integrations/Unity/$relative")).Hash
         $installedHash = (Get-FileHash "$fixture/Assets/DeathWishMovement/$relative").Hash
         if ($sourceHash -ne $installedHash) { throw "Installed content mismatch: $relative" }
     }
+    foreach ($map in @('PhysicsLab', 'Atrium')) {
+        $sourceHash = (Get-FileHash (Join-Path $repo "maps/$map/$map.json")).Hash
+        $installedHash = (Get-FileHash "$fixture/Assets/DeathWishMovement/Resources/Maps/$map.json").Hash
+        if ($sourceHash -ne $installedHash) { throw "Installed map mismatch: $map" }
+    }
+    if (Test-Path -LiteralPath "$fixture/Assets/DeathWishMovement/Resources/PhysicsLab.json") { throw 'Legacy PhysicsLab resource remains.' }
     $installedScenePath = "$fixture/Assets/DeathWishMovement/Scenes/SyncTestScene.unity"
     if ($attempt -eq 0) {
         $sceneSource = [IO.File]::ReadAllText((Join-Path $repo 'integrations/Unity/Scenes/SyncTestScene.unity'))

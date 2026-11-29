@@ -2363,7 +2363,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "Blue: local player    /    Yellow: remote players\nWASD: move    Mouse: look    Esc: release input"
+  m_Text: "Blue: you    Yellow: others    |    WASD: move    Mouse: look    Esc: release\nLeft Shift: run    Left Ctrl: crouch    Left Alt: dash    Space: jump"
 --- !u!1 &1106
 GameObject:
   m_ObjectHideFlags: 0

@@ -24,15 +24,32 @@ namespace DeathWish.Client
         private const float MIN_PITCH_DEGREES = -65f;
         private const float MAX_PITCH_DEGREES = 75f;
         private const float CAMERA_CLEARANCE_METERS = 0.2f;
+        private const float STANDING_BODY_HALF_HEIGHT_METERS = 0.9f;
         private const float ZOOM_FOV_FACTOR = 0.6f;
         private const float ZOOM_TRANSITION_DEGREES_PER_SECOND = 180f;
         private static readonly Vector3 TrailOriginLocalMeters = new Vector3(0.25f, 1.24f, 0.36f);
         private const string SHOULDER_PREF = "DeathWish.Camera.LeftShoulder";
         private const float FLOOR_SIZE_METERS = 100f;
+        private const int MSAA_SAMPLES = 4;
+        // Horizontal position of the sun in SkyPanorama.jpg; the sky is turned so it sits behind the key light.
+        private const float SKY_PANORAMA_SUN_U = 0.381f;
         private const float LAB_WALL_OFFSET_METERS = 54f;
         private const float LAB_WALL_HEIGHT_METERS = 12f;
         private static readonly Color LocalAccent = new Color32(18, 78, 218, 255);
         private static readonly Color RemoteAccent = new Color32(255, 196, 24, 255);
+        // Valve-style developer textures: each 512 px tile covers 4 m. Map faces get world-projected UVs
+        // and a texture by surface type: walls, flat floors, and walkable slopes.
+        private const float TEXTURE_TILE_METERS = 4f;
+        private const float SURFACE_SMOOTHNESS = 0.12f;
+        // Same threshold as the server's PlayerPhysicsSimulation.MIN_SUPPORT_NORMAL_Y.
+        private const float MIN_WALKABLE_NORMAL_Y = 0.6f;
+        private const float MIN_FLAT_NORMAL_Y = 0.98f;
+        private const int WALL_SUBMESH = 0;
+        private const int FLOOR_SUBMESH = 1;
+        private const int SLOPE_SUBMESH = 2;
+        private const float SHADOW_DISTANCE_METERS = 80f;
+        private const float FOG_DENSITY_PER_METER = 0.004f;
+        private static readonly Color FogColor = new Color32(189, 214, 242, 255);
         private const double SNAPSHOT_BLEND_SECONDS = 0.1;
         private const int TIMEOUT_SECONDS = 5;
         private const int MAX_PORT = 65535;
@@ -55,7 +72,7 @@ namespace DeathWish.Client
         [SerializeField] private bool _showRaycastGizmos = true;
         [SerializeField, Tooltip("Show the latest server position (magenta circle) and the interpolated client position (cyan diamond).")]
         private bool _showPositionGizmos = true;
-        [SerializeField, Tooltip("Animate Bob from the walking state, cycle and camera aim. Disable for position-only servers.")]
+        [SerializeField, Tooltip("Animate Bob from the server locomotion and aim. Disable to display simple player bodies.")]
         private bool _useServerAnimation = true;
 
         private readonly Dictionary<long, Vector3> _positions = new Dictionary<long, Vector3>();
@@ -63,6 +80,7 @@ namespace DeathWish.Client
         private double _blendStartSeconds;
         private bool _hasSnapshot;
         private ShotViewTime? _renderedShotTime;
+        private float _renderedLocalCrouchDropMeters;
         private readonly Dictionary<long, Transform> _markers = new Dictionary<long, Transform>();
         private readonly Dictionary<long, PositionGizmos> _positionGizmos = new Dictionary<long, PositionGizmos>();
         private readonly Dictionary<long, ServerCharacterView> _serverCharacters = new Dictionary<long, ServerCharacterView>();
@@ -73,14 +91,16 @@ namespace DeathWish.Client
         private float _defaultFieldOfViewDegrees;
         private bool _isLeftShoulder;
         private GameObject _flatMap;
-        private GameObject _physicsLab;
+        private readonly Dictionary<byte, LoadedMap> _maps = new Dictionary<byte, LoadedMap>();
         private readonly List<Mesh> _labMeshes = new List<Mesh>();
         private Mesh _playerMesh;
         private Mesh _boxMesh;
+        private Material[] _mapMaterials;
         private Material _floorMaterial;
         private Material _wallMaterial;
         private Material _cautionMaterial;
-        private Material _torusMaterial;
+        private Shader _worldShader;
+        private Material _skyMaterial;
         private Material _localMaterial;
         private Material _remoteMaterial;
         private Material _positionGizmoMaterial;
@@ -98,6 +118,7 @@ namespace DeathWish.Client
         private bool _isConnecting;
         private bool _isSending;
         private bool _usesServerAnimation;
+        private (MoveInput Input, AimAngles Aim)? _pendingDash;
         private int _captureFrame;
         private const int MAX_BUFFERED_ACTIONS = 16;
         private readonly Queue<ClientShot?> _actions = new Queue<ClientShot?>();
@@ -112,6 +133,9 @@ namespace DeathWish.Client
         private readonly HashSet<long> _deferredShooters = new HashSet<long>();
         private RaycastFeedback _feedback;
         private CrosshairHitFeedback _hitFeedback;
+        private DamageScreenFeedback _damageScreen;
+        private CombatAudio _worldAudio;
+        private DamageTaken? _nextDamage;
         private bool _hasFocus;
         private bool _isConfigured;
         private int _generation;
@@ -121,6 +145,7 @@ namespace DeathWish.Client
 
         private void SetLocalHealth(byte health)
         {
+            _damageScreen?.SetHealth(health);
             if (LocalHealth == health)
             {
                 return;
@@ -154,14 +179,16 @@ namespace DeathWish.Client
             if (_sceneCamera != null)
             {
                 _defaultFieldOfViewDegrees = _sceneCamera.fieldOfView;
-            }
-            if (_aimHud != null)
-            {
-                if (_sceneCamera != null && FindAnyObjectByType<AudioListener>() == null)
+                if (FindAnyObjectByType<AudioListener>() == null)
                 {
                     _sceneCamera.gameObject.AddComponent<AudioListener>();
                 }
+                _worldAudio = new CombatAudio(transform);
+            }
+            if (_aimHud != null)
+            {
                 _hitFeedback = new CrosshairHitFeedback(_aimHud.transform);
+                _damageScreen = new DamageScreenFeedback(_aimHud.transform);
             }
             Shader shader = Resources.Load<Shader>("SyncTestWorld");
             var characterMatte = Resources.Load<Material>("CharacterMatte");
@@ -173,8 +200,9 @@ namespace DeathWish.Client
             {
                 _viewCamera = _sceneCamera.transform;
                 CreateWorldView(shader, characterMatte, floorMesh);
-                EnsurePreviewLighting();
-                SelectMap(true);
+                Light sun = EnsurePreviewLighting();
+                ApplyGraphics(sun);
+                SelectMap(GameMaps.PHYSICS_LAB, 0);
             }
             else
             {
@@ -222,7 +250,7 @@ namespace DeathWish.Client
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     await client.ConnectAsync(host, port, timeout.Token);
-                    JoinRoomResponse response = await client.JoinCombatRoomAsync(room, timeout.Token);
+                    JoinRoomResponse response = await client.JoinCombatFeedbackRoomAsync(room, timeout.Token);
                     if (response.Result != RoomJoinResult.Success)
                     {
                         throw new InvalidOperationException("Join failed: " + response.Result);
@@ -234,12 +262,13 @@ namespace DeathWish.Client
                         return;
                     }
 
-                    SelectMap(ack.IsPhysicsLab);
+                    bool isMapCurrent = SelectMap(ack.MapId, ack.MapChecksum);
                     _usesServerAnimation = useServerAnimation;
                     _playerId = ack.PlayerId;
                     _lastTick = ack.ServerTick;
                     _positions[_playerId] = new Vector3(ack.X, ack.Y, ack.Z);
-                    _status = ack.IsPhysicsLab ? "Connected | PhysicsLab" : "Connected | Flat map";
+                    _status = "Connected | " + (ack.MapId == GameMaps.FLAT ? "Flat map" : GameMaps.GetDisplayName(ack.MapId)) +
+                        (isMapCurrent ? string.Empty : " | Map differs from the server; rerun Install.ps1");
                 }
             }
             catch (Exception error)
@@ -285,6 +314,7 @@ namespace DeathWish.Client
                 ReleaseInput();
             }
             ReadSnapshot(Time.unscaledTimeAsDouble);
+            ReadDamageEvents(Time.unscaledTime);
             bool canControl = LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
             if (canControl)
             {
@@ -295,6 +325,11 @@ namespace DeathWish.Client
                 _yawDegrees = Mathf.Repeat(_yawDegrees + Input.GetAxisRaw("Mouse X") * LOOK_SENSITIVITY, DEGREES_PER_TURN);
                 _pitchDegrees = Mathf.Clamp(_pitchDegrees - Input.GetAxisRaw("Mouse Y") * LOOK_SENSITIVITY,
                     MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
+                if (Time.frameCount != _captureFrame && Input.GetKeyDown(KeyCode.LeftAlt) && !_pendingDash.HasValue)
+                {
+                    // Preserve the key-down direction even if the current send finishes after the keys are released.
+                    _pendingDash = CaptureMovement(true, MovementButtons.Dash);
+                }
             }
 
             while (_client.TryReadRaycastResult(out string result))
@@ -304,13 +339,38 @@ namespace DeathWish.Client
             RefreshTelemetry();
 
             // A synchronous send failure can disconnect. Do not read connection state afterward.
-            if (LocalHealth > 0 && !_isSending && (Time.unscaledTime >= _nextInputSeconds || _actions.Count > 0))
+            if (LocalHealth > 0 && !_isSending && (Time.unscaledTime >= _nextInputSeconds || _actions.Count > 0 || _pendingDash.HasValue))
             {
-                float strafe = canControl ? Axis(KeyCode.D, KeyCode.A) : 0;
-                float forward = canControl ? Axis(KeyCode.W, KeyCode.S) : 0;
+                var movement = _pendingDash ?? CaptureMovement(canControl, MovementButtons.None);
+                _pendingDash = null;
                 _nextInputSeconds = Time.unscaledTime + INPUT_INTERVAL_SECONDS;
-                _ = SendInputAsync(strafe, forward);
+                _ = SendInputAsync(movement.Input, movement.Aim);
             }
+        }
+
+        private (MoveInput Input, AimAngles Aim) CaptureMovement(bool canControl, MovementButtons buttons)
+        {
+            float strafe = 0;
+            float forward = 0;
+            if (canControl)
+            {
+                strafe = Axis(KeyCode.D, KeyCode.A);
+                forward = Axis(KeyCode.W, KeyCode.S);
+                if (Input.GetKey(KeyCode.LeftControl))
+                {
+                    buttons |= MovementButtons.Crouch;
+                }
+                else if (Input.GetKey(KeyCode.LeftShift))
+                {
+                    buttons |= MovementButtons.Sprint;
+                }
+            }
+
+            MoveInput input = MovementInput.FromLocalAxes(_sequence++, strafe, forward, _yawDegrees, buttons);
+            var aim = new AimAngles(
+                (short)Mathf.RoundToInt(Mathf.DeltaAngle(0f, _yawDegrees) * CENTIDEGREES_PER_DEGREE),
+                (short)Mathf.RoundToInt(_pitchDegrees * CENTIDEGREES_PER_DEGREE));
+            return (input, aim);
         }
 
         private void ApplyShotResult(string result)
@@ -331,7 +391,7 @@ namespace DeathWish.Client
         }
 
         // Continuations return to Unity's main thread; only one write can be in flight.
-        private async Task SendInputAsync(float strafe, float forward)
+        private async Task SendInputAsync(MoveInput input, AimAngles aim)
         {
             ConnectionTestClient client = _client;
             CancellationTokenSource cancellation = _cancellation;
@@ -344,23 +404,12 @@ namespace DeathWish.Client
             _isSending = true;
             try
             {
-                MoveInput input = MovementInput.FromLocalAxes(_sequence++, strafe, forward, _yawDegrees);
                 using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token))
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     bool hasAction = _actions.Count > 0;
                     ClientShot? shot = hasAction ? _actions.Dequeue() : null;
-                    if (_usesServerAnimation)
-                    {
-                        var aim = new AimAngles(
-                            (short)Mathf.RoundToInt(Mathf.DeltaAngle(0f, _yawDegrees) * CENTIDEGREES_PER_DEGREE),
-                            (short)Mathf.RoundToInt(_pitchDegrees * CENTIDEGREES_PER_DEGREE));
-                        await client.SendAimedMoveAsync(input, aim, timeout.Token);
-                    }
-                    else
-                    {
-                        await client.SendMoveAsync(input, timeout.Token);
-                    }
+                    await client.SendLocomotionAsync(input, aim, timeout.Token);
                     if (hasAction && LocalHealth > 0 && generation == _generation)
                     {
                         if (shot.HasValue)
@@ -415,6 +464,36 @@ namespace DeathWish.Client
             }
         }
 
+        private void ReadDamageEvents(float nowSeconds)
+        {
+            if (!_combatPlayers.TryGetValue(_playerId, out GaitPlayer local))
+            {
+                return;
+            }
+            while (true)
+            {
+                if (!_nextDamage.HasValue)
+                {
+                    if (!_client.TryReadDamageTaken(out DamageTaken received))
+                    {
+                        return;
+                    }
+                    _nextDamage = received;
+                }
+                DamageTaken damage = _nextDamage.Value;
+                // Reliable events can arrive before the replaceable snapshot for the new life.
+                if (MoveInput.IsNewerSequence(damage.Life, local.Life))
+                {
+                    return;
+                }
+                _nextDamage = null;
+                if (damage.Life == local.Life)
+                {
+                    _damageScreen?.ShowIncoming(damage.IncomingYawCentidegrees, nowSeconds);
+                }
+            }
+        }
+
         private void ApplyGaitSnapshot(GaitWorldSnapshot snapshot, double nowSeconds)
         {
             _animationTimeline.Add(snapshot, nowSeconds);
@@ -422,7 +501,12 @@ namespace DeathWish.Client
 
             foreach (GaitPlayer player in snapshot.Players)
             {
-                bool respawned = _combatPlayers.TryGetValue(player.PlayerId, out GaitPlayer previous) && previous.Life != player.Life;
+                bool wasPresent = _combatPlayers.TryGetValue(player.PlayerId, out GaitPlayer previous);
+                bool respawned = wasPresent && previous.Life != player.Life;
+                if (respawned || (wasPresent && previous.Health > 0 && player.Health == 0))
+                {
+                    _worldAudio?.Remove(player.PlayerId);
+                }
                 if (respawned)
                 {
                     _blendStarts.Remove(player.PlayerId);
@@ -431,9 +515,14 @@ namespace DeathWish.Client
                 _combatPlayers[player.PlayerId] = player;
                 if (player.PlayerId == _playerId)
                 {
+                    if (respawned)
+                    {
+                        _damageScreen?.Clear();
+                    }
                     if (player.Health == 0 || respawned)
                     {
                         _actions.Clear();
+                        _pendingDash = null;
                     }
                     SetLocalHealth(player.Health);
                 }
@@ -461,28 +550,46 @@ namespace DeathWish.Client
             return _blendStarts.TryGetValue(id, out Vector3 start) ? Vector3.Lerp(start, target, fraction) : target;
         }
 
-        private void EnsurePreviewLighting()
+        /// <summary>Returns the scene's active directional light, creating one if needed, with soft shadows enabled.</summary>
+        private Light EnsurePreviewLighting()
         {
+            Light sun = null;
             foreach (Light light in FindObjectsByType<Light>(FindObjectsSortMode.None))
             {
-                if (light.isActiveAndEnabled)
+                if (light.isActiveAndEnabled && light.type == LightType.Directional)
                 {
-                    return;
+                    sun = light;
+                    break;
                 }
             }
+            if (sun == null)
+            {
+                var key = new GameObject("Character preview light");
+                key.transform.SetParent(transform, false);
+                key.transform.rotation = Quaternion.Euler(45f, -140f, 0f);
+                sun = key.AddComponent<Light>();
+                sun.type = LightType.Directional;
+            }
 
-            var key = new GameObject("Character preview light");
-            key.transform.SetParent(transform, false);
-            key.transform.rotation = Quaternion.Euler(45f, -140f, 0f);
-            key.AddComponent<Light>().type = LightType.Directional;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.75f;
+            QualitySettings.shadowDistance = SHADOW_DISTANCE_METERS;
+            return sun;
         }
 
         private void CreateWorldView(Shader shader, Material characterMatte, Mesh floorMesh)
         {
-            _floorMaterial = new Material(shader) { color = new Color32(227, 235, 238, 255) };
-            _floorMaterial.SetFloat("_Grid", 1f);
-            _floorMaterial.SetFloat("_FloorHalfSize", FLOOR_SIZE_METERS / 2);
-            _torusMaterial = new Material(shader) { color = RemoteAccent };
+            _worldShader = shader;
+            Texture2D wallTexture = LoadPrototypeTexture("PrototypeWall");
+            Texture2D floorTexture = LoadPrototypeTexture("PrototypeFloor");
+            Texture2D slopeTexture = LoadPrototypeTexture("PrototypeSlope");
+            _mapMaterials = new Material[3];
+            _mapMaterials[WALL_SUBMESH] = CreateTextureMaterial(characterMatte, wallTexture, Vector2.one);
+            _mapMaterials[FLOOR_SUBMESH] = CreateTextureMaterial(characterMatte, floorTexture, Vector2.one);
+            _mapMaterials[SLOPE_SUBMESH] = CreateTextureMaterial(characterMatte, slopeTexture, Vector2.one);
+            // The flat room uses Unity's built-in plane and cube, whose UVs span each face once.
+            float floorTiles = FLOOR_SIZE_METERS / TEXTURE_TILE_METERS;
+            _floorMaterial = CreateTextureMaterial(characterMatte, floorTexture, new Vector2(floorTiles, floorTiles));
             _localMaterial = new Material(characterMatte) { color = LocalAccent };
             _remoteMaterial = new Material(characterMatte) { color = RemoteAccent };
 
@@ -492,10 +599,10 @@ namespace DeathWish.Client
             var floorScale = new Vector3(FLOOR_SIZE_METERS / meshSize.x, 1f, FLOOR_SIZE_METERS / meshSize.z);
             CreateVisual("Grid floor", floorMesh, _flatMap.transform, Vector3.zero, floorScale, _floorMaterial, true);
 
-            _wallMaterial = new Material(shader);
-            _wallMaterial.SetFloat("_Wall", 1f);
             float span = 2 * LAB_WALL_OFFSET_METERS;
             float height = LAB_WALL_HEIGHT_METERS;
+            _wallMaterial = CreateTextureMaterial(characterMatte, wallTexture,
+                new Vector2(span / TEXTURE_TILE_METERS, height / TEXTURE_TILE_METERS));
             foreach (float side in new[] { -LAB_WALL_OFFSET_METERS, LAB_WALL_OFFSET_METERS })
             {
                     CreateVisual("Observation wall", _boxMesh, _flatMap.transform, new Vector3(0, height / 2, side),
@@ -503,6 +610,75 @@ namespace DeathWish.Client
                     CreateVisual("Observation wall", _boxMesh, _flatMap.transform, new Vector3(side, height / 2, 0),
                     new Vector3(0.4f, height, span), _wallMaterial, true);
             }
+        }
+
+        /// <summary>
+        /// Sky panorama, 4x MSAA and the screen finish (bloom, grading, vignette) on the scene camera.
+        /// Missing resources leave the scene's solid background and an unprocessed image.
+        /// </summary>
+        private void ApplyGraphics(Light sun)
+        {
+            if (_sceneCamera == null)
+            {
+                return;
+            }
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Exponential;
+            RenderSettings.fogDensity = FOG_DENSITY_PER_METER;
+            RenderSettings.fogColor = FogColor;
+            Shader skyShader = Resources.Load<Shader>("PanoramaSky");
+            var skyImage = Resources.Load<Texture2D>("SkyPanorama");
+            if (skyShader != null && skyShader.isSupported && skyImage != null)
+            {
+                _skyMaterial = new Material(skyShader);
+                _skyMaterial.mainTexture = skyImage;
+                // The skybox shader reads u = azimuth / 2pi + _UOffset, so this puts the image's sun behind the light.
+                Vector3 towardSun = -sun.transform.forward;
+                float sunAzimuthTurns = Mathf.Atan2(towardSun.z, towardSun.x) / (2f * Mathf.PI);
+                _skyMaterial.SetFloat("_UOffset", Mathf.Repeat(SKY_PANORAMA_SUN_U - sunAzimuthTurns, 1f));
+                RenderSettings.skybox = _skyMaterial;
+                _sceneCamera.clearFlags = CameraClearFlags.Skybox;
+                // Refresh ambient light from the new sky for the Standard materials.
+                DynamicGI.UpdateEnvironment();
+            }
+
+            QualitySettings.antiAliasing = MSAA_SAMPLES;
+            _sceneCamera.allowMSAA = true;
+            Shader postShader = Resources.Load<Shader>("PrototypePost");
+            if (postShader != null && postShader.isSupported)
+            {
+                var post = _sceneCamera.GetComponent<PrototypePostProcess>();
+                if (post == null)
+                {
+                    post = _sceneCamera.gameObject.AddComponent<PrototypePostProcess>();
+                }
+                post.Initialize(postShader);
+            }
+        }
+
+        private static Texture2D LoadPrototypeTexture(string name)
+        {
+            var texture = Resources.Load<Texture2D>(name);
+            if (texture == null)
+            {
+                Debug.LogWarning("Missing prototype texture Resources/" + name + ". Run Install.ps1.");
+            }
+            return texture;
+        }
+
+        /// <summary>A lit Standard material (copied from CharacterMatte, so the shader ships with the build) showing a tiled texture.</summary>
+        private static Material CreateTextureMaterial(Material template, Texture2D texture, Vector2 tiling)
+        {
+            var material = new Material(template) { color = Color.white, mainTexture = texture, mainTextureScale = tiling };
+            material.SetFloat("_Glossiness", SURFACE_SMOOTHNESS);
+            material.SetFloat("_Metallic", 0f);
+            return material;
+        }
+
+        private sealed class LoadedMap
+        {
+            public GameObject Root;
+            public uint Checksum;
         }
 
         [DataContract]
@@ -520,76 +696,154 @@ namespace DeathWish.Client
             [DataMember(Name = "triangles", IsRequired = true)] public int[][] Triangles { get; set; }
         }
 
-        private static Stream OpenMapResource()
+        // Install.ps1 copies maps/<Name>/<Name>.json to Resources/Maps/<Name>.json.
+        private const string MAP_RESOURCE_FOLDER = "Maps/";
+        private const string MAP_OVERRIDE_VARIABLE = "DEATHWISH_MAP_PATH";
+
+        private static byte[] ReadMapJson(byte mapId, string name)
         {
-            string path = Environment.GetEnvironmentVariable("DEATHWISH_MAP_PATH");
-            if (!string.IsNullOrWhiteSpace(path))
+            // Mirrors the server: the override replaces PhysicsLab only, for local map experiments.
+            string path = Environment.GetEnvironmentVariable(MAP_OVERRIDE_VARIABLE);
+            if (mapId == GameMaps.PHYSICS_LAB && !string.IsNullOrWhiteSpace(path))
             {
-                return File.OpenRead(path);
+                return File.ReadAllBytes(path);
             }
-            TextAsset asset = Resources.Load<TextAsset>("PhysicsLab");
+            TextAsset asset = Resources.Load<TextAsset>(MAP_RESOURCE_FOLDER + name);
             if (asset == null)
             {
-                throw new InvalidOperationException("Missing PhysicsLab map asset.");
+                throw new InvalidOperationException("Missing map asset Resources/" + MAP_RESOURCE_FOLDER + name + ". Run Install.ps1.");
             }
-            return new MemoryStream(asset.bytes);
+            return asset.bytes;
         }
 
-        private void SelectMap(bool isPhysicsLab)
+        /// <summary>
+        /// Shows the map for a server map ID, loading it on first use. Returns false when the server sent a
+        /// checksum and the local file differs. Only Unity's main thread may call this method.
+        /// </summary>
+        private bool SelectMap(byte mapId, uint serverChecksum)
         {
             if (_flatMap == null)
             {
-                return;
+                return true;
             }
-            if (isPhysicsLab && _physicsLab == null)
+            LoadedMap selected = mapId == GameMaps.FLAT ? null : GetOrLoadMap(mapId);
+            _flatMap.SetActive(selected == null);
+            foreach (LoadedMap map in _maps.Values)
             {
-                using (var stream = OpenMapResource())
-                {
-                    var data = (LabData)new DataContractJsonSerializer(typeof(LabData)).ReadObject(stream);
-                    _physicsLab = new GameObject("PhysicsLab");
-                    _physicsLab.transform.SetParent(transform, false);
-                    foreach (LabObject part in data.Objects)
-                    {
-                        Material material = part.Name == "Torus" ? _torusMaterial : _floorMaterial;
-                        CreateLabPart(part, material, true);
-                    }
-                    if (data.Caution != null)
-                    {
-                        _cautionMaterial = new Material(_floorMaterial);
-                        _cautionMaterial.SetFloat("_Caution", 1f);
-                        CreateLabPart(data.Caution, _cautionMaterial, false);
-                    }
-                }
+                map.Root.SetActive(map == selected);
             }
-            _flatMap.SetActive(!isPhysicsLab);
-            if (_physicsLab != null)
-            {
-                _physicsLab.SetActive(isPhysicsLab);
-            }
+            bool isChecksumProvided = serverChecksum != 0;
+            return selected == null || !isChecksumProvided || selected.Checksum == serverChecksum;
         }
 
-        private void CreateLabPart(LabObject part, Material material, bool blocksCamera)
+        private LoadedMap GetOrLoadMap(byte mapId)
+        {
+            if (_maps.TryGetValue(mapId, out LoadedMap loaded))
+            {
+                return loaded;
+            }
+            if (!GameMaps.TryGetResourceName(mapId, out string name))
+            {
+                throw new InvalidOperationException("Unknown map ID " + mapId + ". Update the client.");
+            }
+
+            byte[] json = ReadMapJson(mapId, name);
+            LabData data;
+            using (var stream = new MemoryStream(json, false))
+            {
+                data = (LabData)new DataContractJsonSerializer(typeof(LabData)).ReadObject(stream);
+            }
+            var root = new GameObject(name);
+            root.transform.SetParent(transform, false);
+            foreach (LabObject part in data.Objects)
+            {
+                CreateLabPart(part, root.transform, _mapMaterials, true);
+            }
+            if (data.Caution != null)
+            {
+                if (_cautionMaterial == null)
+                {
+                    _cautionMaterial = new Material(_worldShader);
+                    _cautionMaterial.SetFloat("_Caution", 1f);
+                }
+                CreateLabPart(data.Caution, root.transform, new[] { _cautionMaterial }, false);
+            }
+
+            loaded = new LoadedMap { Root = root, Checksum = GameMaps.ComputeChecksum(json) };
+            _maps.Add(mapId, loaded);
+            return loaded;
+        }
+
+        private static Vector3 ToVector(float[] xyz) => new Vector3(xyz[0], xyz[1], xyz[2]);
+
+        /// <summary>
+        /// Builds a flat-shaded mesh: every triangle has its own vertices, world-projected UVs and, when three
+        /// materials are given, a submesh chosen by its normal (wall, flat floor or walkable slope).
+        /// </summary>
+        private void CreateLabPart(LabObject part, Transform parent, Material[] materials, bool blocksCamera)
         {
             var mesh = new Mesh { name = part.Name };
-            if (part.Vertices.Length > ushort.MaxValue)
+            int vertexCount = part.Triangles.Length * 3;
+            if (vertexCount > ushort.MaxValue)
             {
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             }
             _labMeshes.Add(mesh);
-            mesh.vertices = Array.ConvertAll(part.Vertices, xyz => new Vector3(xyz[0], xyz[1], xyz[2]));
-            var indices = new int[part.Triangles.Length * 3];
+            var vertices = new Vector3[vertexCount];
+            var uvs = new Vector2[vertexCount];
+            var submeshes = new List<int>[materials.Length];
+            for (int submesh = 0; submesh < submeshes.Length; submesh++)
+            {
+                submeshes[submesh] = new List<int>();
+            }
+            bool isSortedBySurface = materials.Length == _mapMaterials.Length;
             for (int i = 0; i < part.Triangles.Length; i++)
             {
                 // The export uses AC x AB; Unity draws AB x AC.
                 int[] triangle = part.Triangles[i];
                 int offset = i * 3;
-                indices[offset] = triangle[0];
-                indices[offset + 1] = triangle[2];
-                indices[offset + 2] = triangle[1];
+                vertices[offset] = ToVector(part.Vertices[triangle[0]]);
+                vertices[offset + 1] = ToVector(part.Vertices[triangle[2]]);
+                vertices[offset + 2] = ToVector(part.Vertices[triangle[1]]);
+                Vector3 normal = Vector3.Cross(vertices[offset + 1] - vertices[offset], vertices[offset + 2] - vertices[offset]).normalized;
+                List<int> target = submeshes[isSortedBySurface ? ClassifySurface(normal) : 0];
+                for (int corner = 0; corner < 3; corner++)
+                {
+                    uvs[offset + corner] = ProjectToTexture(vertices[offset + corner], normal);
+                    target.Add(offset + corner);
+                }
             }
-            mesh.triangles = indices;
+            mesh.vertices = vertices;
+            mesh.uv = uvs;
+            mesh.subMeshCount = materials.Length;
+            for (int submesh = 0; submesh < submeshes.Length; submesh++)
+            {
+                mesh.SetTriangles(submeshes[submesh], submesh);
+            }
             mesh.RecalculateNormals();
-            CreateVisual(part.Name, mesh, _physicsLab.transform, Vector3.zero, Vector3.one, material, blocksCamera);
+            mesh.RecalculateBounds();
+            GameObject visual = CreateVisual(part.Name, mesh, parent, Vector3.zero, Vector3.one, materials[0], blocksCamera);
+            visual.GetComponent<MeshRenderer>().sharedMaterials = materials;
+        }
+
+        private static int ClassifySurface(Vector3 normal)
+        {
+            if (normal.y >= MIN_FLAT_NORMAL_Y)
+            {
+                return FLOOR_SUBMESH;
+            }
+            return normal.y >= MIN_WALKABLE_NORMAL_Y ? SLOPE_SUBMESH : WALL_SUBMESH;
+        }
+
+        /// <summary>World-space UVs on the plane of the normal's dominant axis, so tiles stay square on walls and ramps.</summary>
+        private static Vector2 ProjectToTexture(Vector3 position, Vector3 normal)
+        {
+            float x = Mathf.Abs(normal.x);
+            float y = Mathf.Abs(normal.y);
+            float z = Mathf.Abs(normal.z);
+            Vector2 planar = y >= Mathf.Max(x, z) ? new Vector2(position.x, position.z)
+                : x >= z ? new Vector2(position.z, position.y) : new Vector2(position.x, position.y);
+            return planar / TEXTURE_TILE_METERS;
         }
 
         private void LateUpdate()
@@ -605,6 +859,7 @@ namespace DeathWish.Client
                     ZOOM_TRANSITION_DEGREES_PER_SECOND * Time.unscaledDeltaTime);
             }
             RenderWorld(Time.unscaledTimeAsDouble);
+            _damageScreen?.Render(_yawDegrees, Time.unscaledTime);
             if (_playerId == 0 || LocalHealth == 0 || !_hasFocus || Cursor.lockState != CursorLockMode.Locked ||
                 Time.frameCount == _captureFrame)
             {
@@ -629,7 +884,9 @@ namespace DeathWish.Client
                 return;
             }
             // The ray and tracer refer to the visible muzzle at the instant of the click.
-            _actions.Enqueue(CaptureShot(marker));
+            ClientShot shot = CaptureShot(marker);
+            _actions.Enqueue(shot);
+            _worldAudio?.PlayShot(shot.TrailStart, true);
             if (_usesServerAnimation)
             {
                 _shotStarts[_playerId] = nowSeconds;
@@ -650,7 +907,7 @@ namespace DeathWish.Client
             while (_client != null && _pendingVisualShots.Count < MAX_PENDING_VISUAL_SHOTS &&
                 _client.TryReadShotFired(out ShotFired shot))
             {
-                if (_usesServerAnimation)
+                if (shot.PlayerId != _playerId)
                 {
                     QueueRemoteShot(shot, nowSeconds);
                 }
@@ -669,7 +926,7 @@ namespace DeathWish.Client
                 long id = pending.Shot.PlayerId;
                 // An event can precede the first visible bracket for this actor. Retain it briefly.
                 if (_deferredShooters.Contains(id) || !hasAnimation || !_positions.ContainsKey(id) ||
-                    !sample.TryGetPlayer(id, out _, out _))
+                    !sample.TryGetPlayer(id, out AnimationFramePlayer previous, out AnimationFramePlayer next))
                 {
                     _pendingVisualShots.Enqueue(pending);
                     continue;
@@ -690,6 +947,9 @@ namespace DeathWish.Client
                 {
                     // A late live notification starts a fresh kick on this frame.
                     _shotStarts[id] = nowSeconds;
+                    Vector3 feet = Vector3.Lerp(previous.Position, next.Position, sample.Fraction);
+                    float heightMeters = TrailOriginLocalMeters.y - RenderedCrouchDrop(previous.Gait, next.Gait, sample.Fraction);
+                    _worldAudio?.PlayShot(feet + Vector3.up * heightMeters, false);
                 }
                 _deferredShooters.Add(id);
             }
@@ -705,7 +965,7 @@ namespace DeathWish.Client
             if (!_serverCharacters.TryGetValue(_playerId, out ServerCharacterView character) ||
                 !character.TryGetMuzzlePosition(out trailStart))
             {
-                trailStart = marker.TransformPoint(TrailOriginLocalMeters);
+                trailStart = marker.TransformPoint(TrailOriginLocalMeters - Vector3.up * _renderedLocalCrouchDropMeters);
             }
             return new ClientShot(request, new Ray(_viewCamera.position, forward), trailStart);
         }
@@ -713,6 +973,7 @@ namespace DeathWish.Client
         private void RenderWorld(double nowSeconds)
         {
             _renderedShotTime = null;
+            _renderedLocalCrouchDropMeters = 0f;
             if (_viewCamera == null)
             {
                 return;
@@ -735,6 +996,7 @@ namespace DeathWish.Client
                 _blendStarts.Remove(playerId);
                 _serverCharacters.Remove(playerId);
                 _shotStarts.Remove(playerId);
+                _worldAudio?.Remove(playerId);
             }
 
             float fraction = BlendFraction(nowSeconds);
@@ -749,8 +1011,8 @@ namespace DeathWish.Client
                     marker.SetParent(transform, false);
                     if (!_usesServerAnimation)
                     {
-                        CreateVisual("Body", _playerMesh, marker, Vector3.up * 0.9f,
-                            new Vector3(0.65f, 0.9f, 0.65f), isLocalPlayer ? _localMaterial : _remoteMaterial);
+                        CreateVisual("Body", _playerMesh, marker, Vector3.up * STANDING_BODY_HALF_HEIGHT_METERS,
+                            new Vector3(0.65f, STANDING_BODY_HALF_HEIGHT_METERS, 0.65f), isLocalPlayer ? _localMaterial : _remoteMaterial);
                     }
                     _markers.Add(player.Key, marker);
                 }
@@ -792,7 +1054,8 @@ namespace DeathWish.Client
             Vector3 position = _markers.TryGetValue(_playerId, out Transform localMarker) ? localMarker.position : Vector3.zero;
             Quaternion yaw = Quaternion.Euler(0f, _yawDegrees, 0f);
             Quaternion orbit = Quaternion.Euler(_pitchDegrees, _yawDegrees, 0f);
-            Vector3 pivot = position + Vector3.up * _shoulderCamera.HeightMeters;
+            float pivotHeightMeters = Mathf.Max(CAMERA_CLEARANCE_METERS, _shoulderCamera.HeightMeters - _renderedLocalCrouchDropMeters);
+            Vector3 pivot = position + Vector3.up * pivotHeightMeters;
             float side = _isLeftShoulder ? -1f : 1f;
             Vector3 boom = orbit * Vector3.back * _shoulderCamera.DistanceMeters +
                 yaw * Vector3.right * (side * _shoulderCamera.SideMeters);
@@ -830,9 +1093,16 @@ namespace DeathWish.Client
                 return;
             }
             marker.position = Vector3.Lerp(previous.Position, next.Position, sample.Fraction);
+            // Use the unwrapped phase advance so the counter can cross uint.MaxValue during a render bracket.
+            uint advance = unchecked(next.Gait.CyclePhase - previous.Gait.CyclePhase);
+            uint phase = unchecked(previous.Gait.CyclePhase + (uint)(advance * (double)sample.Fraction));
+            GaitPlayer gait = sample.Fraction < 0.5f ? previous.Gait : next.Gait;
+            _worldAudio?.UpdateSteps(id, gait.Life, phase, gait.IsWalking, gait.Mode, marker.position, isLocalPlayer);
+            float crouchDropMeters = RenderedCrouchDrop(previous.Gait, next.Gait, sample.Fraction);
             if (isLocalPlayer)
             {
                 _renderedShotTime = sample.ShotTime;
+                _renderedLocalCrouchDropMeters = crouchDropMeters;
             }
             if (!marker.gameObject.activeSelf)
             {
@@ -840,6 +1110,10 @@ namespace DeathWish.Client
             }
             if (!_usesServerAnimation)
             {
+                Transform body = marker.GetChild(0);
+                float halfHeightMeters = STANDING_BODY_HALF_HEIGHT_METERS - crouchDropMeters * 0.5f;
+                body.localPosition = Vector3.up * halfHeightMeters;
+                body.localScale = new Vector3(body.localScale.x, halfHeightMeters, body.localScale.z);
                 return;
             }
             if (!_serverCharacters.TryGetValue(id, out ServerCharacterView character))
@@ -863,6 +1137,13 @@ namespace DeathWish.Client
                 ? nowSeconds - startSeconds : double.PositiveInfinity;
             character.Apply(previous.Gait, next.Gait, sample.Fraction, sample.ServerTimeSeconds, aimYawDegrees,
                 aimPitchDegrees, shotAgeSeconds);
+        }
+
+        private static float RenderedCrouchDrop(GaitPlayer previous, GaitPlayer next, float fraction)
+        {
+            return Mathf.Lerp(
+                previous.Mode == LocomotionMode.Crouch ? AnimationRig.GetCrouchDropMeters(previous.IsWalking) : 0f,
+                next.Mode == LocomotionMode.Crouch ? AnimationRig.GetCrouchDropMeters(next.IsWalking) : 0f, fraction);
         }
 
         private void UpdatePositionGizmos(long id, Transform marker, Vector3 serverPosition)
@@ -900,7 +1181,7 @@ namespace DeathWish.Client
             }
         }
 
-        private static void CreateVisual(string name, Mesh mesh, Transform parent,
+        private static GameObject CreateVisual(string name, Mesh mesh, Transform parent,
             Vector3 offsetMeters, Vector3 scale, Material material, bool blocksCamera = false)
         {
             var visual = new GameObject(name);
@@ -913,6 +1194,7 @@ namespace DeathWish.Client
             {
                 visual.AddComponent<MeshCollider>().sharedMesh = mesh;
             }
+            return visual;
         }
 
         private static void RemoveMarker(Transform marker)
@@ -1027,6 +1309,7 @@ namespace DeathWish.Client
         private void ReleaseInput()
         {
             _actions.Clear();
+            _pendingDash = null;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             _nextInputSeconds = 0;
@@ -1051,14 +1334,23 @@ namespace DeathWish.Client
         {
             _feedback?.Dispose();
             _hitFeedback?.Dispose();
+            _damageScreen?.Dispose();
+            _worldAudio?.Dispose();
             foreach (Mesh mesh in _labMeshes)
             {
                 Destroy(mesh);
             }
+            if (_mapMaterials != null)
+            {
+                foreach (Material material in _mapMaterials)
+                {
+                    Destroy(material);
+                }
+            }
             Destroy(_floorMaterial);
             Destroy(_wallMaterial);
             Destroy(_cautionMaterial);
-            Destroy(_torusMaterial);
+            Destroy(_skyMaterial);
             Destroy(_localMaterial);
             Destroy(_remoteMaterial);
             Destroy(_positionGizmoMaterial);
@@ -1067,9 +1359,10 @@ namespace DeathWish.Client
         /// <summary>Cancels the active connection and clears snapshot markers on Unity's main thread.</summary>
         public void Disconnect()
         {
-            if (_physicsLab != null)
+            // Return to the offline PhysicsLab preview once the world view exists.
+            if (_maps.ContainsKey(GameMaps.PHYSICS_LAB))
             {
-                SelectMap(true);
+                SelectMap(GameMaps.PHYSICS_LAB, 0);
             }
             ++_generation;
             CancellationTokenSource cancellation = _cancellation;
@@ -1090,6 +1383,8 @@ namespace DeathWish.Client
             _blendStarts.Clear();
             _animationTimeline.Clear();
             _combatPlayers.Clear();
+            _nextDamage = null;
+            _damageScreen?.Clear();
             SetLocalHealth(GaitPlayer.MAX_HEALTH);
             _latestRayResult = string.Empty;
             _sentShots.Clear();
@@ -1097,6 +1392,7 @@ namespace DeathWish.Client
             _shotStarts.Clear();
             _feedback?.Clear();
             _hitFeedback?.Clear();
+            _worldAudio?.Clear();
             foreach (Transform marker in _markers.Values)
             {
                 RemoveMarker(marker);

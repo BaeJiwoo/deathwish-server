@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using DeathWish.Protocol;
 
 namespace DeathWish.Server;
 
@@ -12,18 +13,26 @@ public static class ServerOptionsLoader
         if (args.Length > 2) throw new ArgumentException("Usage: DeathWish.Server [IP address] [port 1-65535]");
 
         var values = ReadFile(envFilePath);
+        string? ResolveOptional(string key)
+            => Environment.GetEnvironmentVariable(key) ?? values.GetValueOrDefault(key);
         string Resolve(string key, string fallback)
-            => Environment.GetEnvironmentVariable(key) ?? values.GetValueOrDefault(key) ?? fallback;
+            => ResolveOptional(key) ?? fallback;
 
         string address = args.ElementAtOrDefault(0) ?? Resolve("SERVER_ADDRESS", ServerOptions.DefaultAddress);
         string portText = args.ElementAtOrDefault(1) ?? Resolve("SERVER_PORT", ServerOptions.DefaultPort.ToString(CultureInfo.InvariantCulture));
-        string roomText = Resolve("SERVER_ROOM_COUNT", ServerOptions.DefaultRoomCount.ToString(CultureInfo.InvariantCulture));
+        string? roomCountText = ResolveOptional("SERVER_ROOM_COUNT");
+        byte[]? roomMaps = ParseRoomMaps(ResolveOptional("SERVER_ROOM_MAPS"));
+        // A map list alone also sets the room count; both together must agree.
+        string roomText = roomCountText ??
+            (roomMaps?.Length ?? ServerOptions.DefaultRoomCount).ToString(CultureInfo.InvariantCulture);
         string tickText = Resolve("SERVER_TICK_RATE", ServerOptions.DefaultTickRate.ToString(CultureInfo.InvariantCulture));
         if (!IPAddress.TryParse(address, out _)) throw new ArgumentException("SERVER_ADDRESS must be an IP address.");
         if (!int.TryParse(portText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int port) || port is < 1 or > 65535)
             throw new ArgumentException("SERVER_PORT must be an integer from 1 to 65535.");
         if (!int.TryParse(roomText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int roomCount) || roomCount < 1)
             throw new ArgumentException("SERVER_ROOM_COUNT must be a positive integer.");
+        if (roomMaps is not null && roomMaps.Length != roomCount)
+            throw new ArgumentException("SERVER_ROOM_MAPS must list exactly SERVER_ROOM_COUNT maps.");
         if (!int.TryParse(tickText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int tickRate) || tickRate < 1)
             throw new ArgumentException("SERVER_TICK_RATE must be a positive integer.");
 
@@ -34,7 +43,27 @@ public static class ServerOptionsLoader
             throw new ArgumentException("SERVER_GRAVITY_METERS_PER_SECOND_SQUARED must be a nonnegative finite number.");
         }
 
-        return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared);
+        return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared, roomMaps);
+    }
+
+    /// <summary>Parses a comma-separated map list such as "Atrium, Flat, PhysicsLab"; blank means the default layout.</summary>
+    private static byte[]? ParseRoomMaps(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        string[] names = text.Split(',');
+        var maps = new byte[names.Length];
+        for (int index = 0; index < names.Length; index++)
+        {
+            if (!GameMaps.TryParse(names[index], out maps[index]))
+            {
+                throw new ArgumentException("SERVER_ROOM_MAPS entries must be Flat, PhysicsLab or Atrium.");
+            }
+        }
+        return maps;
     }
 
     private static Dictionary<string, string> ReadFile(string path)

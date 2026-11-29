@@ -103,6 +103,6 @@ Unity에서는 `SyncTestScene`을 열고 **Play**를 누른 뒤 다음 값으로
 | --- | --- | --- |
 | `127.0.0.1` | `17779` | `2` |
 
-두 클라이언트가 접속하면 Unity에 **Players: 2**가 표시됩니다. MockClient 창에서 WASD로 움직이면 Unity에서 상대 캐릭터의 움직임을 볼 수 있습니다. PhysicsLab은 가장 높은 번호의 방이므로 방 개수를 바꿨다면 양쪽에서 해당 번호로 입장하세요.
+두 클라이언트가 접속하면 Unity에 **Players: 2**가 표시됩니다. MockClient 창에서 WASD로 움직이면 Unity에서 상대 캐릭터의 움직임을 볼 수 있습니다. PhysicsLab은 가장 높은 번호의 방이므로 방 개수를 바꿨다면 양쪽에서 해당 번호로 입장하세요. 나머지 방은 개인전 맵 [Atrium](docs/AtriumMapDesign.md)이며, 방별 맵은 `SERVER_ROOM_MAPS`로 바꿀 수 있습니다.
 
 추가 실행 방법과 문제 해결은 [서버 테스트 가이드](docs/Testing.md)와 [Unity 연동 가이드](integrations/Unity/README.md)를 참고하세요. Unity에서 `Char: 65279` 오류가 발생하면 에디터를 닫고 `integrations/Unity/Install.ps1`을 다시 실행하세요.

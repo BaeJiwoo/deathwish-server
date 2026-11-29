@@ -30,6 +30,17 @@ public sealed class ConnectionTestClient : IDisposable
     private readonly Queue<string> _raycastResults = new Queue<string>();
     private const int MAX_PENDING_SHOT_EVENTS = 4096;
     private readonly Queue<ShotFired> _shots = new Queue<ShotFired>();
+    private const int MAX_PENDING_DAMAGE_EVENTS = 64;
+    private readonly Queue<DamageTaken> _damageEvents = new Queue<DamageTaken>();
+
+    /// <summary>Drains incoming hit directions on the Unity thread. Keeps the latest 64 while rendering is paused.</summary>
+    public bool TryReadDamageTaken(out DamageTaken damage)
+    {
+        lock (_sync)
+        {
+            return _damageEvents.TryDequeue(out damage);
+        }
+    }
 
     /// <summary>Reads the next remote shot once, in server order. Safe to drain from the Unity main thread.</summary>
     public bool TryReadShotFired(out ShotFired shot)
@@ -198,6 +209,14 @@ public sealed class ConnectionTestClient : IDisposable
     public Task<JoinRoomResponse> JoinCombatRoomAsync(int roomId, CancellationToken cancellationToken) =>
         JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.Combat), cancellationToken);
 
+    /// <summary>Requests movement modes, combat state and reliable remote shots.</summary>
+    public Task<JoinRoomResponse> JoinLocomotionRoomAsync(int roomId, CancellationToken cancellationToken) =>
+        JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.Locomotion), cancellationToken);
+
+    /// <summary>Requests locomotion, remote shots and private incoming hit directions.</summary>
+    public Task<JoinRoomResponse> JoinCombatFeedbackRoomAsync(int roomId, CancellationToken cancellationToken) =>
+        JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.CombatFeedback), cancellationToken);
+
     private Task<JoinRoomResponse> JoinAsync(JoinRoomRequest request, CancellationToken cancellationToken)
     {
         byte[] payload = PacketCodec.EncodeJoinRoomRequest(request);
@@ -211,6 +230,10 @@ public sealed class ConnectionTestClient : IDisposable
     /// <summary>Sends a sequenced movement and camera sample together. Await previous sends or requests first.</summary>
     public Task SendAimedMoveAsync(MoveInput movement, AimAngles aim, CancellationToken cancellationToken) =>
         SendInputAsync(PacketCodec.EncodeAimedMoveInput(movement, aim), cancellationToken);
+
+    /// <summary>Sends held movement buttons and an optional dash press with its direction and aim.</summary>
+    public Task SendLocomotionAsync(MoveInput movement, AimAngles aim, CancellationToken cancellationToken) =>
+        SendInputAsync(PacketCodec.EncodeLocomotionInput(movement, aim), cancellationToken);
 
     public Task SendJumpAsync(CancellationToken cancellationToken) =>
         SendInputAsync(ActionCodec.EncodeJump(), cancellationToken);
@@ -327,9 +350,23 @@ public sealed class ConnectionTestClient : IDisposable
                 {
                     lock (_sync)
                     {
+                        if (type == MessageType.DamageTaken)
+                        {
+                            if (_snapshotMode != SnapshotMode.CombatFeedback || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            {
+                                throw new InvalidDataException("Unexpected damage event before admission or for this connection mode.");
+                            }
+                            DamageTaken damage = ActionCodec.DecodeDamageTaken(payload);
+                            if (_damageEvents.Count == MAX_PENDING_DAMAGE_EVENTS)
+                            {
+                                _damageEvents.Dequeue();
+                            }
+                            _damageEvents.Enqueue(damage);
+                            return;
+                        }
                         if (type == MessageType.ShotFired)
                         {
-                            if (_snapshotMode is not (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat) || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            if (_snapshotMode is not (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat or SnapshotMode.Locomotion or SnapshotMode.CombatFeedback) || _admission.Task.Status != TaskStatus.RanToCompletion)
                             {
                                 throw new InvalidDataException("Unexpected shot event before admission or for this connection mode.");
                             }
@@ -353,7 +390,7 @@ public sealed class ConnectionTestClient : IDisposable
                         }
                         if (type == MessageType.WorldSnapshot || type == MessageType.AnimatedWorldSnapshot ||
                             type == MessageType.GaitWorldSnapshot || type == MessageType.AimedGaitWorldSnapshot ||
-                            type == MessageType.CombatWorldSnapshot)
+                            type == MessageType.CombatWorldSnapshot || type == MessageType.LocomotionWorldSnapshot)
                         {
                             ReceiveSnapshot(type, payload);
                             return;
@@ -402,6 +439,7 @@ public sealed class ConnectionTestClient : IDisposable
     {
         MessageType expected = _snapshotMode switch
         {
+            SnapshotMode.Locomotion or SnapshotMode.CombatFeedback => MessageType.LocomotionWorldSnapshot,
             SnapshotMode.Combat => MessageType.CombatWorldSnapshot,
             SnapshotMode.Gait => MessageType.GaitWorldSnapshot,
             SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => MessageType.AimedGaitWorldSnapshot,
@@ -416,6 +454,7 @@ public sealed class ConnectionTestClient : IDisposable
         AnimatedWorldSnapshot? animation = type == MessageType.AnimatedWorldSnapshot ? AnimatedSnapshotCodec.Decode(payload) : null;
         GaitWorldSnapshot? gait = type switch
         {
+            MessageType.LocomotionWorldSnapshot => GaitSnapshotCodec.DecodeLocomotion(payload),
             MessageType.CombatWorldSnapshot => GaitSnapshotCodec.DecodeCombat(payload),
             MessageType.GaitWorldSnapshot => GaitSnapshotCodec.Decode(payload),
             MessageType.AimedGaitWorldSnapshot => GaitSnapshotCodec.Decode(payload, true),
@@ -461,6 +500,7 @@ public sealed class ConnectionTestClient : IDisposable
             _closed = true;
             _disconnectError = error;
             _shots.Clear();
+            _damageEvents.Clear();
             _pendingResponse?.TrySetException(error ?? new EndOfStreamException("Connection closed."));
             _admission.TrySetException(error ?? new EndOfStreamException("Connection closed before admission."));
             _ = _admission.Task.Exception;

@@ -17,7 +17,7 @@ internal static partial class AnimationWorldTests
         try
         {
             JoinAck a = Join(shooter, world, SnapshotMode.Combat);
-            JoinAck b = Join(target, world, SnapshotMode.Combat);
+            JoinAck b = Join(target, world, SnapshotMode.CombatFeedback);
             var feet = new Vector3(a.X, a.Y, a.Z);
             var chest = new Vector3(b.X, b.Y + 1.2f, b.Z);
             Vector3 clearOrigin = chest - Vector3.UnitZ * 0.5f;
@@ -35,6 +35,7 @@ internal static partial class AnimationWorldTests
             Require(cover.StartsWith("Raycast hit terrain") && TargetHealth() == 100, "The wall at Z=1 occludes the historical torso");
             string miss = Fire(clearOrigin + Vector3.UnitX, Vector3.UnitZ, midpoint);
             Require(miss == "Raycast miss" && TargetHealth() == 100, "A ray beside the torso must miss");
+            Require(ReadDamageEvents(target).Count == 0, "Cover and misses cannot trigger a victim indicator");
             string hit = Fire(clearOrigin, Vector3.UnitZ, midpoint);
             Require(hit.EndsWith("[Body]") && TargetHealth() == 75, "An interpolated torso takes damage");
 
@@ -53,6 +54,9 @@ internal static partial class AnimationWorldTests
             Require(TargetHealth() == 0, "Four accepted hits kill the target");
             Tick(world, 150);
             Require(TargetHealth() == 100, "Target respawned");
+            var firstLife = ReadDamageEvents(target);
+            Require(firstLife.Count == 4 && firstLife.All(damage => damage.Life == 0),
+                "Each damaging shot, including the lethal one, identifies the victim's first life");
             var newOrigin = new Vector3(0, 1.2f, -2f);
             Require(Reject(priorLife).StartsWith("Raycast rejected"), "Pre-death click cannot damage a new life");
             ShotViewTime whileDead = At(FrameTime((world.CurrentTick / 3 - 1) * 3));
@@ -61,8 +65,23 @@ internal static partial class AnimationWorldTests
             Require(FireRendered(world, target, Vector3.UnitY, Vector3.UnitZ, whileDead).StartsWith("Raycast rejected"),
                 "The new shooter life cannot fire from its previous history");
             Tick(world, TICKS_PER_SNAPSHOT);
+            Require(Fire(newOrigin, Vector3.UnitZ, Latest()).EndsWith("[Protected]") && TargetHealth() == 100 &&
+                ReadDamageEvents(target).Count == 0, "A freshly respawned body stops the shot but takes no damage");
+            Require(FireRendered(world, target, new Vector3(-1, 1.2f, 0), Vector3.UnitX, Latest()) == "Raycast rejected: spawn protection" &&
+                world.GetPlayers().Single(p => p.PlayerId == a.PlayerId).Health == GaitPlayer.MAX_HEALTH,
+                "A protected player cannot fire");
+            Tick(world, (int)Math.Ceiling(GameWorld.SPAWN_PROTECTION_MICROSECONDS / 1_000_000.0 / TICK_SECONDS));
             Require(Fire(newOrigin, Vector3.UnitZ, Latest()).EndsWith("[Body]") && TargetHealth() == 75,
-                "New-life snapshots can be hit normally");
+                "After three seconds of protection, new-life snapshots can be hit normally");
+            DamageTaken respawnHit = ReadDamageEvents(target).Single();
+            Require(respawnHit.Life == 1 && Math.Abs((int)respawnHit.IncomingYawCentidegrees) == 18_000,
+                "After respawn at the shooter's feet, the event identifies the new life and reverse shot direction");
+            Require(Fire(Vector3.UnitY * 3f, -Vector3.UnitY, Latest()).EndsWith("[Head]") &&
+                TargetHealth() == 50 && ReadDamageEvents(target).Count == 0,
+                "A vertical shot between overlapping players applies damage without inventing a horizontal direction");
+            string legacyHit = FireRendered(world, target, new Vector3(-1, 1.2f, 0), Vector3.UnitX, Latest());
+            Require(legacyHit.EndsWith("[Body]") && ReadDamageEvents(shooter).Count == 0,
+                "A legacy combat client can take damage without receiving the opt-in packet");
             Console.WriteLine("PASS timed shots: sub-tick hit, intentional miss, wall, invalid times, death and respawn");
         }
         finally
@@ -71,6 +90,65 @@ internal static partial class AnimationWorldTests
             target.FinishAndReleaseAll();
             world.Shutdown();
         }
+    }
+
+    private static void VerifyDamageBearing()
+    {
+        var sessions = new SessionManager();
+        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), roomMaps: [GameMaps.FLAT]);
+        GameWorld world = rooms.GetWorlds()[0];
+        var shooter = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var victim = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        var observer = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
+        try
+        {
+            Join(shooter, world, SnapshotMode.CombatFeedback);
+            Join(victim, world, SnapshotMode.CombatFeedback);
+            Join(observer, world, SnapshotMode.CombatFeedback);
+            SendMovement(victim, 0, 1f, 0f);
+            Tick(world, 6);
+            SendMovement(victim, 1, 0f, 1f);
+            SendMovement(shooter, 0, 1f, 0f);
+            Tick(world, 3);
+            SendMovement(victim, 2, 0f, 0f);
+            SendMovement(shooter, 1, 0f, 0f);
+            string rearHit = FireRendered(world, shooter, Vector3.UnitY * 1.25f, Vector3.UnitZ, At(300_000));
+            DamageTaken rear = ReadDamageEvents(victim).Single();
+            Require(rearHit.EndsWith("[Body]") && Math.Abs((int)rear.IncomingYawCentidegrees) == 18_000,
+                "The bearing uses both actors' rewind poses, before the shooter strafed and the victim moved");
+
+            SendMovement(shooter, 2, 0f, 1f);
+            Tick(world, 15);
+            SendMovement(shooter, 3, 0f, 0f);
+            Tick(world, 2);
+            string sideHit = FireRendered(world, shooter, Vector3.UnitY * 1.25f, -Vector3.UnitX, At(1_000_000));
+            DamageTaken side = ReadDamageEvents(victim).Single();
+            Require(sideHit.EndsWith("[Body]") && side.IncomingYawCentidegrees == EAST_YAW_CENTIDEGREES,
+                "The recipient sees +90 degrees when the shooter is directly east");
+            Require(ReadDamageEvents(observer).Count == 0, "A bystander receives no damage indicator");
+            Console.WriteLine("PASS victim damage bearings: rewound rear shot, side shot and private delivery");
+        }
+        finally
+        {
+            shooter.FinishAndReleaseAll();
+            victim.FinishAndReleaseAll();
+            observer.FinishAndReleaseAll();
+            world.Shutdown();
+        }
+    }
+
+    private static List<DamageTaken> ReadDamageEvents(EmbeddedChannel channel)
+    {
+        var events = new List<DamageTaken>();
+        while (channel.ReadOutbound<IByteBuffer>() is { } buffer)
+        {
+            byte[] frame = CopyFrame(buffer);
+            if ((MessageType)frame[2] == MessageType.DamageTaken)
+            {
+                events.Add(ActionCodec.DecodeDamageTaken(frame[PacketCodec.HEADER_SIZE..]));
+            }
+        }
+        return events;
     }
 
     private static ShotViewTime At(long time) => new(time, time, time);

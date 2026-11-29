@@ -15,6 +15,7 @@ public sealed class GameServer
     private readonly int _roomCount;
     private readonly int _tickRate;
     private readonly float _gravityMetersPerSecondSquared;
+    private readonly IReadOnlyList<byte> _roomMaps;
     private readonly TimeProvider _timeProvider;
 
     public GameServer(ServerOptions options) : this(options, TimeProvider.System) { }
@@ -27,6 +28,7 @@ public sealed class GameServer
         _roomCount = options.RoomCount;
         _tickRate = options.TickRate;
         _gravityMetersPerSecondSquared = options.GravityMetersPerSecondSquared;
+        _roomMaps = options.RoomMaps;
         _timeProvider = timeProvider;
     }
 
@@ -36,7 +38,7 @@ public sealed class GameServer
 
         var sessions = new SessionManager();
         var rooms = new RoomManager(sessions, _roomCount, GameWorld.DEFAULT_ADMISSION_CAPACITY,
-            GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared);
+            GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared, _roomMaps);
         var worlds = rooms.GetWorlds();
         string? metricsPath = Environment.GetEnvironmentVariable("SERVER_METRICS_PATH");
         var worldLoop = new WorldLoop(worlds, _tickRate, _timeProvider, !string.IsNullOrWhiteSpace(metricsPath));
@@ -71,7 +73,7 @@ public sealed class GameServer
 
             // The loop owns simulation work independently of DotNetty's event loops.
             worldTask = Task.Run(() => worldLoop.RunAsync(loopCancellation.Token));
-            Console.WriteLine($"Listening on {listener.LocalAddress}. Rooms: {_roomCount}. Tick rate: {_tickRate} Hz. Press Ctrl+C to stop.");
+            Console.WriteLine($"Listening on {listener.LocalAddress}. Rooms: {_roomCount} ({DescribeRooms()}). Tick rate: {_tickRate} Hz. Press Ctrl+C to stop.");
             await Task.WhenAny(worldTask, performanceTask ?? Task.Delay(Timeout.Infinite, loopCancellation.Token));
         }
         catch (Exception exception)
@@ -120,4 +122,7 @@ public sealed class GameServer
             }
         }
     }
+
+    private string DescribeRooms()
+        => string.Join(", ", _roomMaps.Select((mapId, index) => $"{index + 1} {GameMaps.GetDisplayName(mapId)}"));
 }

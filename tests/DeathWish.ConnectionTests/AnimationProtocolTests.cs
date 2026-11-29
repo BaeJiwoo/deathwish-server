@@ -62,9 +62,12 @@ internal static class AnimationProtocolTests
         var mismatched = new AnimatedWorldSnapshot(new WorldSnapshot(ROOM_ID, 3, [rows[0]]), 300_000, [animation[1]]);
         RequireInvalid(() => AnimatedSnapshotCodec.Encode(mismatched), "Position and pose roster order must match");
         VerifyCombatWire(snapshot.Positions);
+        VerifyLocomotionWire(snapshot.Positions);
+        AnimationWorldTests.VerifyLocomotionObserverModes();
         VerifyGaitWire(snapshot.Positions);
         VerifyAimWire(snapshot.Positions);
         VerifyShotWire();
+        VerifyDamageTakenWire();
         VerifyRenderedRayWire();
         Console.WriteLine("PASS animation wire opt-in, full 1024-player frame, fragmentation, immutable poses and malformed payloads");
     }
@@ -155,6 +158,55 @@ internal static class AnimationProtocolTests
         });
     }
 
+    private static void VerifyLocomotionWire(WorldSnapshot positions)
+    {
+        byte[] join = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(ROOM_ID, SnapshotMode.Locomotion));
+        Require(join[^1] == 6 && PacketCodec.DecodeJoinRoomRequest(join[PacketCodec.HEADER_SIZE..]).Mode == SnapshotMode.Locomotion,
+            "Mode 6 opts into locomotion snapshots");
+
+        var aim = new AimAngles(12_345, -4_567);
+        MovementButtons buttons = MovementButtons.Crouch | MovementButtons.Sprint | MovementButtons.Dash;
+        var movement = new MoveInput(0x01020304, 1, -.5f, buttons);
+        byte[] input = PacketCodec.EncodeLocomotionInput(movement, aim);
+        Require(input.SequenceEqual(Convert.FromHexString("001118010203043F800000BF0000003039EE2907")),
+            "Type 24 appends a button byte to a sequenced, aimed movement sample");
+        byte[] payload = input[PacketCodec.HEADER_SIZE..];
+        MoveInput decodedInput = PacketCodec.DecodeLocomotionInput(payload, out AimAngles decodedAim);
+        Require(decodedInput.Sequence == movement.Sequence && decodedInput.X == movement.X && decodedInput.Z == movement.Z &&
+            decodedInput.Buttons == buttons && decodedAim.Equals(aim), "Locomotion input round trip");
+        RequireInvalid(() => PacketCodec.DecodeLocomotionInput(payload[..^1], out _), "Truncated movement buttons");
+        payload[^1] = 0x80;
+        RequireInvalid(() => PacketCodec.DecodeLocomotionInput(payload, out _), "Reserved movement buttons");
+
+        LocomotionMode[] modes = [LocomotionMode.Walk, LocomotionMode.Sprint, LocomotionMode.Crouch, LocomotionMode.Dash];
+        GaitPlayer[] rows = positions.Players.Select((p, index) =>
+            new GaitPlayer(p.PlayerId, -9000, index % 2 != 0, 123, aim, 75, 3, modes[index % modes.Length])).ToArray();
+        var snapshot = new GaitWorldSnapshot(positions, 300_000, rows);
+        byte[] frame = GaitSnapshotCodec.EncodeLocomotion(snapshot);
+        byte[] legacy = GaitSnapshotCodec.EncodeCombat(snapshot);
+        Require(frame.Length == legacy.Length && frame.Length == PacketCodec.HEADER_SIZE + GaitSnapshotCodec.MAX_COMBAT_PAYLOAD_LENGTH,
+            "Locomotion fits in the existing maximum combat frame budget");
+        var reader = new PacketReader();
+        reader.Feed(frame.AsSpan(0, frame.Length - 1), (_, _) => throw new Exception("Incomplete locomotion frame dispatched"));
+        reader.Feed(frame.AsSpan(frame.Length - 1), (type, body) =>
+        {
+            Require((byte)type == 25 && type == MessageType.LocomotionWorldSnapshot, "Locomotion snapshot message type");
+            GaitWorldSnapshot decoded = GaitSnapshotCodec.DecodeLocomotion(body);
+            Require(decoded.Players.SequenceEqual(rows) && decoded.Positions.Players.SequenceEqual(positions.Players),
+                "All modes, walking state, aim and health round trip in a maximum size snapshot");
+            // The final 16-byte combat record begins with two yaw bytes and the packed flags byte.
+            Require(body[^14] == (1 | ((byte)LocomotionMode.Dash << 1)), "Walking and locomotion occupy independent bits");
+            RequireInvalid(() => GaitSnapshotCodec.DecodeCombat(body), "Legacy combat packets reject locomotion flags");
+            body[^14] |= 0x08;
+            RequireInvalid(() => GaitSnapshotCodec.DecodeLocomotion(body), "Reserved locomotion flags");
+        });
+        GaitWorldSnapshot compatible = GaitSnapshotCodec.DecodeCombat(legacy[PacketCodec.HEADER_SIZE..]);
+        Require(compatible.Players.All(p => p.Mode == LocomotionMode.Walk) &&
+            compatible.Players.Select(p => p.IsWalking).SequenceEqual(rows.Select(p => p.IsWalking)),
+            "Legacy observers receive normal walking bits even when some actors crouch, sprint or dash");
+        Console.WriteLine("PASS locomotion input, mode negotiation, packed snapshots, reserved flags and legacy combat frames");
+    }
+
     private static void VerifyRenderedRayWire()
     {
         var ray = new CameraRay(Vector3.UnitY, Vector3.UnitZ, new ShotViewTime(100_000, 200_000, 150_000));
@@ -200,6 +252,45 @@ internal static class AnimationProtocolTests
         BinaryPrimitives.WriteInt64BigEndian(body.AsSpan(sizeof(long)), 0);
         RequireInvalid(() => ActionCodec.DecodeShotFired(body), "Invalid shot clock");
         Console.WriteLine("PASS shot subscription, exact wire bytes, framing and validation");
+    }
+
+    private static void VerifyDamageTakenWire()
+    {
+        byte[] join = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(ROOM_ID, SnapshotMode.CombatFeedback));
+        Require(join.SequenceEqual(Convert.FromHexString("0005030000000107")) &&
+            PacketCodec.DecodeJoinRoomRequest(join[PacketCodec.HEADER_SIZE..]).Mode == SnapshotMode.CombatFeedback,
+            "Mode 7 opts into directional damage feedback");
+        join[^1] = 8;
+        RequireInvalid(() => PacketCodec.DecodeJoinRoomRequest(join[PacketCodec.HEADER_SIZE..]), "Reserved snapshot mode 8");
+
+        var damage = new DamageTaken(0x01020304, -18_000);
+        byte[] frame = ActionCodec.EncodeDamageTaken(damage);
+        Require(frame.SequenceEqual(Convert.FromHexString("00061A01020304B9B0")),
+            "Type 26 carries the victim life and signed world bearing in big-endian order");
+        for (int split = 1; split < frame.Length; split++)
+        {
+            var reader = new PacketReader();
+            reader.Feed(frame.AsSpan(0, split), (_, _) => throw new Exception("Incomplete damage event dispatched"));
+            int events = 0;
+            reader.Feed(frame.AsSpan(split), (type, body) =>
+            {
+                Require(type == MessageType.DamageTaken && ActionCodec.DecodeDamageTaken(body).Equals(damage),
+                    "A fragmented damage event preserves the signed source direction and victim life");
+                events++;
+            });
+            Require(events == 1, "Each complete damage frame dispatches exactly once");
+        }
+        byte[] payload = frame[PacketCodec.HEADER_SIZE..];
+        BinaryPrimitives.WriteInt16BigEndian(payload.AsSpan(sizeof(uint)), 18_000);
+        Require(ActionCodec.DecodeDamageTaken(payload).IncomingYawCentidegrees == 18_000, "Positive yaw endpoint is inclusive");
+        foreach (short invalidYaw in new short[] { -18_001, 18_001 })
+        {
+            BinaryPrimitives.WriteInt16BigEndian(payload.AsSpan(sizeof(uint)), invalidYaw);
+            RequireInvalid(() => ActionCodec.DecodeDamageTaken(payload), "Damage yaw exceeds a half turn");
+        }
+        RequireInvalid(() => ActionCodec.DecodeDamageTaken(payload[..^1]), "Truncated damage event");
+        RequireInvalid(() => ActionCodec.DecodeDamageTaken(new byte[payload.Length + 1]), "Trailing damage event byte");
+        Console.WriteLine("PASS damage feedback subscription, exact frame layout, fragmentation and signed bearing limits");
     }
 
     internal static async Task RunTcpAsync()
@@ -340,17 +431,16 @@ internal static class AnimationProtocolTests
         using var observer = new ConnectionTestClient();
         using var otherRoom = new ConnectionTestClient();
 
-        async Task Subscribe(ConnectionTestClient client, int roomId)
+        async Task Subscribe(ConnectionTestClient client, int roomId, Func<int, CancellationToken, Task<JoinRoomResponse>> join)
         {
             await client.ConnectAsync("127.0.0.1", port, token);
-            JoinRoomResponse response = client == observer ? await client.JoinCombatRoomAsync(roomId, token) :
-                await client.JoinShootingRoomAsync(roomId, token);
+            JoinRoomResponse response = await join(roomId, token);
             Require(response.Result == RoomJoinResult.Success, "Shot observer admission");
         }
 
-        await Subscribe(shooter, ROOM_ID);
-        await Subscribe(observer, ROOM_ID);
-        await Subscribe(otherRoom, ROOM_ID + 1);
+        await Subscribe(shooter, ROOM_ID, shooter.JoinLocomotionRoomAsync);
+        await Subscribe(observer, ROOM_ID, observer.JoinCombatRoomAsync);
+        await Subscribe(otherRoom, ROOM_ID + 1, otherRoom.JoinShootingRoomAsync);
         await StepAsync(clock);
         JoinAck shooterAck = await shooter.WaitForAdmissionAsync(token);
         await observer.WaitForAdmissionAsync(token);
@@ -380,7 +470,7 @@ internal static class AnimationProtocolTests
             !observer.TryReadRaycastResult(out _), "The original shooter alone receives the authoritative hit and miss results");
 
         using var late = new ConnectionTestClient();
-        await Subscribe(late, ROOM_ID);
+        await Subscribe(late, ROOM_ID, late.JoinShootingRoomAsync);
         await StepAsync(clock);
         JoinAck lateAck = await late.WaitForAdmissionAsync(token);
         await WaitForTickAsync(late, lateAck.ServerTick, token);
@@ -396,6 +486,19 @@ internal static class AnimationProtocolTests
                 !client.TryReadShotFired(out _), "Each subscribed observer sees a legacy shooter's new shot exactly once");
         }
         Console.WriteLine("PASS live shot events: hits/misses, repeated shots, no self echo, private results, room isolation, late join and mixed modes");
+
+        await shooter.SendLocomotionAsync(new MoveInput(1, 0, 0, MovementButtons.Crouch), default, token);
+        await shooter.EchoAsync("crouch queued", token);
+        await StepAsync(clock);
+        await WaitForTickAsync(shooter, lateAck.ServerTick + 2, token);
+        await WaitForTickAsync(observer, lateAck.ServerTick + 2, token);
+        GaitWorldSnapshot crouch = shooter.LatestGaitSnapshot!;
+        GaitWorldSnapshot combat = observer.LatestGaitSnapshot!;
+        Require(crouch.Players.Single(p => p.PlayerId == shooterAck.PlayerId).Mode == LocomotionMode.Crouch &&
+            combat.Players.Single(p => p.PlayerId == shooterAck.PlayerId).Mode == LocomotionMode.Walk &&
+            crouch.Positions.Players.SequenceEqual(combat.Positions.Players),
+            "Locomotion and legacy combat clients share authoritative positions while only the new client receives crouch state");
+        Console.WriteLine("PASS live locomotion and combat observers, stationary crouch and shared world positions");
     }
 
     private static async Task StepAsync(ManualTimeProvider clock)

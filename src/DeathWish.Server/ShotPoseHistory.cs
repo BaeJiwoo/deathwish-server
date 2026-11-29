@@ -4,13 +4,17 @@ using DeathWish.Protocol;
 
 namespace DeathWish.Server;
 
-internal readonly record struct ShotPose(Vector3 Feet, short HipYaw, double PhaseSeconds, bool IsWalking, AimAngles? Aim)
+internal readonly record struct ShotPose(Vector3 Feet, short HipYaw, double PhaseSeconds, bool IsWalking, AimAngles? Aim,
+    bool IsCrouched = false)
 {
+    internal float CrouchDropMeters => IsCrouched ? AnimationRig.GetCrouchDropMeters(IsWalking) : 0f;
+
     internal void WriteBones(Span<AnimationBonePose> bones)
     {
         Span<short> pitches = stackalloc short[AnimationRig.BONE_COUNT];
         AnimationRig.SampleWalk(PhaseSeconds, IsWalking, pitches);
-        AnimationRig.GetWorldPose(Feet, HipYaw, pitches, bones, Aim);
+        AnimationRig.ApplyCrouchPitches(pitches, CrouchDropMeters);
+        AnimationRig.GetWorldPose(Feet, HipYaw, pitches, bones, Aim, CrouchDropMeters);
     }
 }
 
@@ -37,11 +41,13 @@ internal readonly record struct ShotPoseSample(ShotPose From, ShotPose To, float
         Span<Vector3> joints = stackalloc Vector3[AnimationRig.BONE_COUNT];
         joints[0] = Feet;
         boxes[0] = new RigidPose(Feet, Quaternion.Slerp(first[0].Rotation, second[0].Rotation, Fraction));
+        float crouchDropMeters = float.Lerp(From.CrouchDropMeters, To.CrouchDropMeters, Fraction);
         for (int index = 1; index < first.Length; index++)
         {
             AnimationBoneDefinition bone = AnimationRig.Bones[index];
             int parent = bone.ParentIndex;
-            joints[index] = joints[parent] + Vector3.Transform(bone.LocalPosition, boxes[parent].Orientation);
+            joints[index] = joints[parent] + Vector3.Transform(AnimationRig.GetLocalPosition(index, crouchDropMeters),
+                boxes[parent].Orientation);
             Quaternion rotation = Quaternion.Slerp(first[index].Rotation, second[index].Rotation, Fraction);
             Vector3 center = joints[index] + Vector3.Transform(bone.BoxOffset, rotation);
             boxes[index] = new RigidPose(center, rotation);

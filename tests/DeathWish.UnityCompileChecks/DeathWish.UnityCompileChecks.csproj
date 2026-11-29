@@ -10,7 +10,11 @@
   <ItemGroup>
     <Compile Include="../../integrations/Unity/SyncTestClient.cs" />
     <Compile Include="../../integrations/Unity/RaycastFeedback.cs" />
+    <Compile Include="../../integrations/Unity/PrototypePostProcess.cs" />
     <Compile Include="../../integrations/Unity/CrosshairHitFeedback.cs" />
+    <Compile Include="../../integrations/Unity/CombatAudio.cs" />
+    <Compile Include="../../integrations/Unity/DamageScreenFeedback.cs" />
+    <Compile Include="../../integrations/Unity/DamageVignetteGraphic.cs" />
     <Compile Include="../../integrations/Unity/ShoulderCameraSettings.cs" />
     <Compile Include="../../integrations/Unity/ServerAnimationView.cs" />
     <Compile Include="../../integrations/Unity/ShooterAimView.cs" />

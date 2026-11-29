@@ -36,10 +36,8 @@ internal sealed class PlaneCollider : Collider
         var c = new Vector3(half.X, 0, half.Z);
         var d = new Vector3(-half.X, 0, half.Z);
 
-        // Bepu's clockwise triangle winding exposes the top face of the floor.
-        TypedIndex first = simulation.Shapes.Add(new Triangle(a, b, c));
-        TypedIndex second = simulation.Shapes.Add(new Triangle(a, c, d));
-        simulation.Statics.Add(new StaticDescription(CenterWorldPositionMeters, Quaternion.Identity, first));
-        simulation.Statics.Add(new StaticDescription(CenterWorldPositionMeters, Quaternion.Identity, second));
+        // A shared mesh lets Bepu discard internal-edge contacts when a fast player crosses the diagonal.
+        var floor = new StaticMeshCollider(CenterWorldPositionMeters, half, [new Triangle(a, b, c), new Triangle(a, c, d)]);
+        floor.RegisterStatic(simulation);
     }
 }

@@ -11,6 +11,7 @@ using UnityEngine.UI;
 public static class PhysicsLabRoomCheck
 {
     private const string RUNNING = "DeathWish.PhysicsLabRoomCheck";
+    private const int ATRIUM_MESH_COUNT = 47;
     private static double deadline;
     private static int phase;
     private static SyncTestClient first;
@@ -86,7 +87,8 @@ public static class PhysicsLabRoomCheck
                 if (flat.activeSelf || !lab.activeSelf || meshes.Length != 7 ||
                     paint == null || paint.GetComponent<MeshCollider>() != null ||
                     paint.GetComponent<MeshRenderer>().sharedMaterial.GetFloat("_Caution") != 1f ||
-                    meshes.Sum(m => m.sharedMesh.vertexCount) != 616 ||
+                    // The client gives every triangle its own vertices for flat face normals.
+                    meshes.Sum(m => m.sharedMesh.vertexCount) != 1202 * 3 ||
                     meshes.Sum(m => m.sharedMesh.triangles.Length / 3) != 1202)
                 {
                     throw new InvalidOperationException("Incorrect PhysicsLab geometry.");
@@ -124,11 +126,14 @@ public static class PhysicsLabRoomCheck
                 phase++;
                 return;
             }
-            if (!flat.activeSelf || lab.activeSelf)
+            // With SERVER_ROOM_COUNT=2 the server's default layout puts Atrium in room 1.
+            Transform atrium = client.transform.Find("Atrium");
+            if (atrium == null || !atrium.gameObject.activeSelf || flat.activeSelf || lab.activeSelf ||
+                atrium.GetComponentsInChildren<MeshCollider>().Length != ATRIUM_MESH_COUNT)
             {
-                throw new InvalidOperationException("Flat room did not restore its floor.");
+                throw new InvalidOperationException("Room 1 did not show Atrium.");
             }
-            Debug.Log("PASS PhysicsLab and flat room live Unity admission, 7 meshes, 616 vertices, 1202 triangles");
+            Debug.Log("PASS PhysicsLab and Atrium live Unity admission, 7 + " + ATRIUM_MESH_COUNT + " meshes, 1202 flat-shaded triangles");
             SessionState.SetBool(RUNNING, false);
             EditorApplication.Exit(0);
         }

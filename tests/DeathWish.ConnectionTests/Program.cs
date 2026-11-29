@@ -48,6 +48,8 @@ PrimitiveTests.Run();
 BepuMovementTests.Run();
 PhysicsLabTests.Run();
 PhysicsLabTraversalTests.Run();
+MapResourceTests.Run();
+AtriumTraversalTests.Run();
 AnimationRigTests.Run();
 AnimationProtocolTests.Run();
 AnimationWorldTests.Run();

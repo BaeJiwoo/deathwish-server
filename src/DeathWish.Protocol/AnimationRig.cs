@@ -45,6 +45,16 @@ public static class AnimationRig
     public const int BONE_COUNT = 11;
     public const int WALK_SAMPLE_RATE_HZ = 60;
     public const float WALK_DURATION_SECONDS = 1f;
+    public const float CROUCH_DROP_METERS = 0.507f;
+    public const float CROUCH_MOVING_DROP_METERS = 0.26f;
+    private const float HIP_HEIGHT_METERS = 0.92f;
+    private const int LEFT_THIGH = 7;
+    private const int RIGHT_THIGH = 9;
+    // First-frame sagittal angles from ShooterPack's idle crouching aiming clip, in centidegrees.
+    private const short KNEEL_LEFT_THIGH = -9693;
+    private const short KNEEL_LEFT_SHIN = 12574;
+    private const short KNEEL_RIGHT_THIGH = -251;
+    private const short KNEEL_RIGHT_SHIN = 12008;
     private const int WALK_SAMPLE_COUNT = (int)(WALK_SAMPLE_RATE_HZ * WALK_DURATION_SECONDS);
     private const float RADIANS_PER_CENTIDEGREE = MathF.PI / 18000f;
 
@@ -75,6 +85,37 @@ public static class AnimationRig
     });
 
     public static IReadOnlyList<AnimationBoneDefinition> Bones => Definitions;
+
+    /// <summary>Typical pelvis drop in the ShooterPack crouch clips, measured from the standing bind pose.</summary>
+    public static float GetCrouchDropMeters(bool isWalking) => isWalking ? CROUCH_MOVING_DROP_METERS : CROUCH_DROP_METERS;
+
+    /// <summary>Lowers the pelvis attachments while leaving the root at the player's feet.</summary>
+    public static Vector3 GetLocalPosition(int index, float crouchDropMeters)
+    {
+        AnimationBoneDefinition bone = Definitions[index];
+        return bone.ParentIndex == 0 ? bone.LocalPosition - Vector3.UnitY * crouchDropMeters : bone.LocalPosition;
+    }
+
+    /// <summary>Bends the sagittal box rig's knees to keep the soles beneath the lowered pelvis.</summary>
+    public static void ApplyCrouchPitches(Span<short> pitches, float crouchDropMeters)
+    {
+        if (crouchDropMeters <= 0)
+        {
+            return;
+        }
+        float hipPitch = MathF.Acos(1f - crouchDropMeters / HIP_HEIGHT_METERS) / RADIANS_PER_CENTIDEGREE;
+        float kneelWeight = Math.Clamp((crouchDropMeters - CROUCH_MOVING_DROP_METERS) /
+            (CROUCH_DROP_METERS - CROUCH_MOVING_DROP_METERS), 0f, 1f);
+        for (int thigh = LEFT_THIGH; thigh <= RIGHT_THIGH; thigh += 2)
+        {
+            float thighPitch = pitches[thigh] - hipPitch;
+            float shinPitch = pitches[thigh + 1] + 2f * hipPitch;
+            short kneelThigh = thigh == LEFT_THIGH ? KNEEL_LEFT_THIGH : KNEEL_RIGHT_THIGH;
+            short kneelShin = thigh == LEFT_THIGH ? KNEEL_LEFT_SHIN : KNEEL_RIGHT_SHIN;
+            pitches[thigh] = (short)MathF.Round(thighPitch + (kneelThigh - thighPitch) * kneelWeight);
+            pitches[thigh + 1] = (short)MathF.Round(shinPitch + (kneelShin - shinPitch) * kneelWeight);
+        }
+    }
 
     /// <summary>Writes exactly BONE_COUNT signed X-axis pitches into the caller's span. Phase is finite seconds and wraps each second.</summary>
     public static void SampleWalk(double phaseSeconds, bool isWalking, Span<short> pitchCentidegrees)
@@ -121,7 +162,12 @@ public static class AnimationRig
 
     /// <summary>Rotates the torso and its children to the world-space aim while the hips retain their gait orientation.</summary>
     public static void GetWorldPose(Vector3 feet, short yawCentidegrees, ReadOnlySpan<short> pitchCentidegrees,
-        Span<AnimationBonePose> bones, AimAngles? torsoAim)
+        Span<AnimationBonePose> bones, AimAngles? torsoAim) =>
+        GetWorldPose(feet, yawCentidegrees, pitchCentidegrees, bones, torsoAim, 0f);
+
+    /// <summary>Evaluates the rig with its pelvis lowered from the standing bind pose by the given distance.</summary>
+    public static void GetWorldPose(Vector3 feet, short yawCentidegrees, ReadOnlySpan<short> pitchCentidegrees,
+        Span<AnimationBonePose> bones, AimAngles? torsoAim, float crouchDropMeters)
     {
         if (pitchCentidegrees.Length < BONE_COUNT)
         {
@@ -140,7 +186,7 @@ public static class AnimationRig
             Quaternion parentRotation = definition.ParentIndex < 0 ? yaw : bones[definition.ParentIndex].Rotation;
             var pitch = Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitchCentidegrees[index] * RADIANS_PER_CENTIDEGREE);
 
-            Vector3 position = parentPosition + Vector3.Transform(definition.LocalPosition, parentRotation);
+            Vector3 position = parentPosition + Vector3.Transform(GetLocalPosition(index, crouchDropMeters), parentRotation);
             var rotation = torsoAim is AimAngles aim && definition.Name == "Torso"
                 ? Quaternion.CreateFromYawPitchRoll(aim.YawCentidegrees * RADIANS_PER_CENTIDEGREE,
                     aim.PitchCentidegrees * RADIANS_PER_CENTIDEGREE, 0f)

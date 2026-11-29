@@ -10,6 +10,8 @@ using DeathWish.Protocol;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Animations;
+using UnityEngine.Playables;
 using UnityEngine.UI;
 
 namespace DeathWish.Client.Editor
@@ -18,6 +20,7 @@ namespace DeathWish.Client.Editor
     public static class ServerAnimationSceneCheck
     {
         private const string RUNNING = "DeathWish.ServerAnimationSceneCheck.Running";
+        private const string LOCOMOTION_ONLY = "DeathWish.ServerAnimationSceneCheck.LocomotionOnly";
         private const string PORT_ENV = "DW_ANIMATION_TEST_PORT";
         private const string REQUIRE_BOB_ENV = "DW_ANIMATION_REQUIRE_BOB";
         private const string SCENE_PATH = "Assets/DeathWishMovement/Scenes/SyncTestScene.unity";
@@ -28,7 +31,7 @@ namespace DeathWish.Client.Editor
         private const float POSITION_TOLERANCE_METERS = 0.002f;
         private const float ANGLE_TOLERANCE_DEGREES = 0.1f;
         private const float MOVING_THIGH_ANGLE_DEGREES = 2f;
-        private const double NETWORK_TIMEOUT_SECONDS = 15;
+        private const double NETWORK_TIMEOUT_SECONDS = 25;
         private const double INPUT_INTERVAL_SECONDS = 1.0 / 30;
         private const BindingFlags PRIVATE_INSTANCE = BindingFlags.Instance | BindingFlags.NonPublic;
 
@@ -52,6 +55,19 @@ namespace DeathWish.Client.Editor
         private static bool _requiresBob;
         private static Transform _bobThigh;
         private static Quaternion _bobStandingThighRotation;
+        private static float _standingHipHeight;
+        private static int _motionStep;
+        private static bool _sentDash;
+        private static bool _observerSawMode;
+        private static bool _peerSawMode;
+        private static readonly (MovementButtons Buttons, float X, LocomotionMode Mode, string ClipPrefix)[] Motions =
+        {
+            (MovementButtons.Crouch, 0f, LocomotionMode.Crouch, "ShooterCrouchIdle"),
+            (MovementButtons.Crouch, 1f, LocomotionMode.Crouch, "ShooterCrouchWalk"),
+            (MovementButtons.Sprint, -1f, LocomotionMode.Sprint, "ShooterRun"),
+            (MovementButtons.Dash, 1f, LocomotionMode.Dash, "ShooterSprint"),
+            (MovementButtons.None, 0f, LocomotionMode.Walk, "ShooterStand")
+        };
 
         static ServerAnimationSceneCheck()
         {
@@ -60,7 +76,18 @@ namespace DeathWish.Client.Editor
 
         public static void Run()
         {
+            Start(false);
+        }
+
+        public static void RunLocomotion()
+        {
+            Start(true);
+        }
+
+        private static void Start(bool locomotionOnly)
+        {
             EditorSceneManager.OpenScene(SCENE_PATH);
+            SessionState.SetBool(LOCOMOTION_ONLY, locomotionOnly);
             SessionState.SetBool(RUNNING, true);
             EditorApplication.EnterPlaymode();
         }
@@ -79,16 +106,22 @@ namespace DeathWish.Client.Editor
                 {
                     _client = UnityEngine.Object.FindFirstObjectByType<SyncTestClient>();
                     Require(_client != null, "SyncTestScene must provide a controller.");
-                    VerifyOffline(_client);
-                    _client.Disconnect();
-                    if (Resources.Load<GameObject>("bob_rigged") != null)
+                    if (!SessionState.GetBool(LOCOMOTION_ONLY, false))
                     {
-                        ShooterAimSceneCheck.Verify(_client);
+                        VerifyOffline(_client);
                         _client.Disconnect();
+                        if (Resources.Load<GameObject>("bob_rigged") != null)
+                        {
+                            ShooterAimSceneCheck.Verify(_client);
+                            _client.Disconnect();
+                        }
                     }
 
+                    VerifyLocalCrouchCamera(_client);
+                    _client.Disconnect();
                     string configuredPort = Environment.GetEnvironmentVariable(PORT_ENV);
-                    _requiresBob = Environment.GetEnvironmentVariable(REQUIRE_BOB_ENV) == "1";
+                    _requiresBob = Environment.GetEnvironmentVariable(REQUIRE_BOB_ENV) == "1" ||
+                        SessionState.GetBool(LOCOMOTION_ONLY, false);
                     if (string.IsNullOrEmpty(configuredPort))
                     {
                         Require(!_requiresBob, REQUIRE_BOB_ENV + " requires " + PORT_ENV + " for the live Bob check.");
@@ -240,18 +273,42 @@ namespace DeathWish.Client.Editor
         }
 
         private static void Apply(SyncTestClient client, long tick, long timeMicroseconds, double receivedAtSeconds,
-            Vector3 localPosition, Vector3? remotePosition, short yawCentidegrees, bool walking, uint phase)
+            Vector3 localPosition, Vector3? remotePosition, short yawCentidegrees, bool walking, uint phase,
+            LocomotionMode mode = LocomotionMode.Walk)
         {
             SnapshotPlayer[] positions = remotePosition.HasValue
                 ? new[] { Position(LOCAL_ID, localPosition), Position(REMOTE_ID, remotePosition.Value) }
                 : new[] { Position(LOCAL_ID, localPosition) };
             var aim = new AimAngles(yawCentidegrees, yawCentidegrees >= 0 ? (short)-2_000 : (short)3_000);
-            var local = new GaitPlayer(LOCAL_ID, 0, walking, phase, aim);
+            var local = new GaitPlayer(LOCAL_ID, 0, walking, phase, aim, GaitPlayer.MAX_HEALTH, 0, mode);
             var players = remotePosition.HasValue
                 ? new[] { local, new GaitPlayer(REMOTE_ID, 0, walking, phase, aim) }
                 : new[] { local };
             var snapshot = new GaitWorldSnapshot(new WorldSnapshot(ROOM_ID, tick, positions), timeMicroseconds, players);
             Invoke(client, "ApplyGaitSnapshot", snapshot, receivedAtSeconds);
+        }
+
+        private static void VerifyLocalCrouchCamera(SyncTestClient client)
+        {
+            SetField(client, "_usesServerAnimation", true);
+            SetField(client, "_playerId", LOCAL_ID);
+            var feet = new Vector3(0f, 20f, 0f);
+            Apply(client, 1, 1_000_000, 1d, feet, null, 0, false, 0);
+            Render(client, 1.1d);
+            Transform camera = GetField<Transform>(client, "_viewCamera");
+            float standingHeight = camera.position.y;
+            Apply(client, 2, 1_100_000, 1.1d, feet, null, 0, false, 0, LocomotionMode.Crouch);
+            Render(client, 1.25d);
+            float drop = standingHeight - camera.position.y;
+            Require(Mathf.Abs(drop - AnimationRig.GetCrouchDropMeters(false)) < POSITION_TOLERANCE_METERS,
+                $"Crouching must lower the shoulder camera by the idle stance drop, observed {drop:F3} m.");
+            Transform marker = Marker(client, LOCAL_ID);
+            object shot = typeof(SyncTestClient).GetMethod("CaptureShot", PRIVATE_INSTANCE).Invoke(client, new object[] { marker });
+            var ray = (CameraRay)shot.GetType().GetField("Request").GetValue(shot);
+            Vector3 origin = marker.position + new Vector3(ray.Offset.X, ray.Offset.Y, ray.Offset.Z);
+            Require(Vector3.Distance(origin, camera.position) < POSITION_TOLERANCE_METERS && ray.ViewTime.HasValue,
+                "A crouched shot must start at the displayed camera and carry its snapshot time.");
+            Debug.Log($"PASS local crouch: camera lowered {drop:F3} m and its ray starts at the displayed position.");
         }
 
         private static void VerifyHeldPose(Transform marker, Vector3 feet, short yaw, bool walking, uint phase,
@@ -298,14 +355,14 @@ namespace DeathWish.Client.Editor
         private static async Task<JoinAck> JoinPeerAsync(int port, CancellationToken cancellationToken)
         {
             await _peer.ConnectAsync("127.0.0.1", port, cancellationToken).ConfigureAwait(false);
-            JoinRoomResponse response = await _peer.JoinShootingRoomAsync(ROOM_ID, cancellationToken).ConfigureAwait(false);
+            JoinRoomResponse response = await _peer.JoinLocomotionRoomAsync(ROOM_ID, cancellationToken).ConfigureAwait(false);
             Require(response.Result == RoomJoinResult.Success, "The network peer must join the test room.");
             return await _peer.WaitForAdmissionAsync(cancellationToken).ConfigureAwait(false);
         }
 
         private static bool VerifyNetworkFrame()
         {
-            Require(!_timeout.IsCancellationRequested, "Timed out waiting for an animated remote player in Unity.");
+            Require(!_timeout.IsCancellationRequested, $"Timed out waiting for remote animation. Locomotion step {_motionStep}.");
             ConnectionTestClient realClient = GetField<ConnectionTestClient>(_client, "_client");
             Require(realClient != null && !realClient.Disconnected.IsCompleted,
                 "The real Unity client must remain connected.");
@@ -326,6 +383,7 @@ namespace DeathWish.Client.Editor
             {
                 _bobThigh = FindBobThigh(remoteRig);
                 _bobStandingThighRotation = _bobThigh.localRotation;
+                _standingHipHeight = _bobThigh.parent.position.y - remoteMarker.position.y;
             }
 
             SetField(_client, "_yawDegrees", LocalIdleAim.YawCentidegrees / 100f);
@@ -333,6 +391,15 @@ namespace DeathWish.Client.Editor
             double nowSeconds = EditorApplication.timeSinceStartup;
             if (_verifiedWalking)
             {
+                if (_motionStep < Motions.Length)
+                {
+                    VerifyLiveMotion(realClient, remoteMarker, peer.PlayerId, nowSeconds);
+                    return false;
+                }
+                if (SessionState.GetBool(LOCOMOTION_ONLY, false))
+                {
+                    return true;
+                }
                 return VerifyReplicatedFire(realClient, remoteMarker, peer.PlayerId);
             }
             if (nowSeconds >= _nextInputSeconds && (_lastSend == null || _lastSend.IsCompleted))
@@ -340,7 +407,7 @@ namespace DeathWish.Client.Editor
                 _lastSend?.GetAwaiter().GetResult();
                 float strafe = _verifiedIdleAim ? 1f : 0f;
                 AimAngles aim = _verifiedIdleAim ? PeerMovingAim : PeerIdleAim;
-                _lastSend = _peer.SendAimedMoveAsync(new MoveInput(_nextSequence++, strafe, 0f), aim, _timeout.Token);
+                _lastSend = _peer.SendLocomotionAsync(new MoveInput(_nextSequence++, strafe, 0f), aim, _timeout.Token);
                 _nextInputSeconds = nowSeconds + INPUT_INTERVAL_SECONDS;
             }
 
@@ -381,6 +448,65 @@ namespace DeathWish.Client.Editor
             Debug.Log("PASS live TCP gait and aim: a strafing Bob walks in +X while aiming toward -X and down.");
             _verifiedWalking = true;
             return !_requiresBob;
+        }
+
+        private static void VerifyLiveMotion(ConnectionTestClient observer, Transform marker, long peerId, double nowSeconds)
+        {
+            var motion = Motions[_motionStep];
+            bool isMoving = motion.X != 0f;
+            bool Matches(GaitWorldSnapshot snapshot) => snapshot != null && snapshot.Players.Any(
+                p => p.PlayerId == peerId && p.Mode == motion.Mode && p.IsWalking == isMoving);
+
+            _observerSawMode |= Matches(observer.LatestGaitSnapshot);
+            _peerSawMode |= Matches(_peer.LatestGaitSnapshot);
+            if (_observerSawMode && _peerSawMode && GetDisplayedClipWeight(marker, motion.ClipPrefix) > 0.7f)
+            {
+                float hipDrop = _standingHipHeight - (_bobThigh.parent.position.y - marker.position.y);
+                if (motion.Mode == LocomotionMode.Crouch)
+                {
+                    Require(hipDrop > 0.12f, $"Crouched Bob's hips must visibly lower, observed {hipDrop:F3} m.");
+                }
+                Debug.Log($"PASS live locomotion: both clients received {motion.Mode}, moving={isMoving}. " +
+                    $"Remote Bob sampled {motion.ClipPrefix}, hip drop {hipDrop:F3} m.");
+                _motionStep++;
+                _observerSawMode = false;
+                _peerSawMode = false;
+                return;
+            }
+
+            if (nowSeconds < _nextInputSeconds || (_lastSend != null && !_lastSend.IsCompleted))
+            {
+                return;
+            }
+            _lastSend?.GetAwaiter().GetResult();
+            MovementButtons buttons = motion.Buttons;
+            if (buttons == MovementButtons.Dash)
+            {
+                if (_sentDash)
+                {
+                    buttons = MovementButtons.None;
+                }
+                _sentDash = true;
+            }
+            var input = new MoveInput(_nextSequence++, motion.X, 0f, buttons);
+            _lastSend = _peer.SendLocomotionAsync(input, PeerMovingAim, _timeout.Token);
+            _nextInputSeconds = nowSeconds + INPUT_INTERVAL_SECONDS;
+        }
+
+        private static float GetDisplayedClipWeight(Transform marker, string clipPrefix)
+        {
+            Component gait = marker.Find("ServerRig/Root/Bob").GetComponent("ClipGaitAnimator");
+            var mixer = (AnimationMixerPlayable)gait.GetType().GetField("_mixer", PRIVATE_INSTANCE).GetValue(gait);
+            float weight = 0f;
+            for (int index = 0; index < mixer.GetInputCount(); index++)
+            {
+                var clip = (AnimationClipPlayable)mixer.GetInput(index);
+                if (clip.GetAnimationClip().name.StartsWith(clipPrefix, StringComparison.Ordinal))
+                {
+                    weight += mixer.GetInputWeight(index);
+                }
+            }
+            return weight;
         }
 
         private static bool VerifyReplicatedFire(ConnectionTestClient realClient, Transform remote, long peerId)

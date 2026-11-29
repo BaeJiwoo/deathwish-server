@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace DeathWish.Client
 {
-    internal enum ShotTarget { Miss, Terrain, Body, Head }
+    internal enum ShotTarget { Miss, Terrain, Body, Head, Protected }
 
     internal readonly struct ClientShot
     {
@@ -33,7 +33,7 @@ namespace DeathWish.Client
         private const string NUMBER = @"(-?\d+\.\d{2})";
         private static readonly Regex HitReport = new Regex(
             @"\ARaycast hit (terrain|player \d+) at \(" + NUMBER + ", " + NUMBER + ", " + NUMBER +
-            @"\), " + NUMBER + @" m(?: \[(Head|Body)\])?\z", RegexOptions.CultureInvariant);
+            @"\), " + NUMBER + @" m(?: \[(Head|Body|Protected)\])?\z", RegexOptions.CultureInvariant);
         private static readonly Color TrailColor = new Color(1f, 0.83f, 0.34f);
         private static readonly Color TerrainColor = new Color(1f, 0.55f, 0.12f);
         private static readonly Color PlayerColor = new Color(1f, 0.2f, 0.32f);
@@ -85,7 +85,8 @@ namespace DeathWish.Client
             end = new Vector3(x, y, z);
             origin = end - shot.Aim.direction * distance;
             target = match.Groups[1].Value == "terrain" ? ShotTarget.Terrain :
-                match.Groups[6].Value == "Head" ? ShotTarget.Head : ShotTarget.Body;
+                match.Groups[6].Value == "Head" ? ShotTarget.Head :
+                match.Groups[6].Value == "Protected" ? ShotTarget.Protected : ShotTarget.Body;
             return true;
         }
 

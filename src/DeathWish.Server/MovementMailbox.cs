@@ -6,6 +6,7 @@ namespace DeathWish.Server;
 internal sealed class MovementMailbox
 {
     internal const int INPUT_TIMEOUT_MS = 250;
+    private const float CENTIDEGREES_PER_RADIAN = 18_000f / MathF.PI;
 
     private readonly object _sync = new();
     private readonly TimeProvider _timeProvider;
@@ -15,6 +16,8 @@ internal sealed class MovementMailbox
     private MoveInput _latest;
     private AimAngles? _latestAim;
     private long _receivedTimestamp;
+    private long _dashTimestamp;
+    private Vector3? _dashDirection;
     private bool _hasInput;
     private bool _isClosed;
 
@@ -37,6 +40,19 @@ internal sealed class MovementMailbox
             _receivedTimestamp = _timeProvider.GetTimestamp();
             _latest = input;
             _latestAim = aim ?? _latestAim;
+            bool hasStandingDashPress = (input.Buttons & (MovementButtons.Dash | MovementButtons.Crouch)) == MovementButtons.Dash;
+            if (hasStandingDashPress &&
+                (!_dashDirection.HasValue || IsExpired(_dashTimestamp, _receivedTimestamp)))
+            {
+                var direction = new Vector3(input.X, 0, input.Z);
+                if (direction == Vector3.Zero && _latestAim.HasValue)
+                {
+                    float yaw = _latestAim.Value.YawCentidegrees / CENTIDEGREES_PER_RADIAN;
+                    direction = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
+                }
+                _dashDirection = direction;
+                _dashTimestamp = _receivedTimestamp;
+            }
             _hasInput = true;
             return true;
         }
@@ -46,26 +62,31 @@ internal sealed class MovementMailbox
     internal Vector3 GetDirection() => GetDirection(out _);
 
     /// <summary>The world loop takes one atomic movement and aim sample. Aim persists when movement expires.</summary>
-    internal Vector3 GetDirection(out AimAngles? aim)
+    internal Vector3 GetDirection(out AimAngles? aim) => GetDirection(out aim, out _, out _);
+
+    /// <summary>The world loop takes current held input and consumes the first unexpired dash press exactly once.</summary>
+    internal Vector3 GetDirection(out AimAngles? aim, out MovementButtons heldButtons, out Vector3? dashDirection)
     {
         lock (_sync)
         {
             aim = _latestAim;
-            if (_isClosed || !_hasInput)
+            heldButtons = MovementButtons.None;
+            long now = _timeProvider.GetTimestamp();
+            dashDirection = _dashDirection.HasValue && !IsExpired(_dashTimestamp, now) ? _dashDirection : null;
+            _dashDirection = null;
+            if (_isClosed || !_hasInput || IsExpired(_receivedTimestamp, now))
             {
                 return Vector3.Zero;
             }
 
-            TimeSpan age = _timeProvider.GetElapsedTime(_receivedTimestamp, _timeProvider.GetTimestamp());
-            if (age >= TimeSpan.FromMilliseconds(INPUT_TIMEOUT_MS))
-            {
-                return Vector3.Zero;
-            }
-
+            heldButtons = _latest.Buttons & (MovementButtons.Crouch | MovementButtons.Sprint);
             var direction = new Vector3(_latest.X, 0, _latest.Z);
             return direction.LengthSquared() > 1 ? Vector3.Normalize(direction) : direction;
         }
     }
+
+    private bool IsExpired(long received, long now) =>
+        _timeProvider.GetElapsedTime(received, now) >= TimeSpan.FromMilliseconds(INPUT_TIMEOUT_MS);
 
     internal void EnqueueAction(CameraRay? ray)
     {
@@ -106,6 +127,7 @@ internal sealed class MovementMailbox
             }
             _latest = new MoveInput(_latest.Sequence, 0, 0);
             _latestAim = null;
+            _dashDirection = null;
             return rejectedShots;
         }
     }
@@ -119,6 +141,7 @@ internal sealed class MovementMailbox
             _hasInput = false;
             _latest = default;
             _latestAim = null;
+            _dashDirection = null;
         }
     }
 }

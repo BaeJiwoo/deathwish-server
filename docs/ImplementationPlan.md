@@ -288,3 +288,13 @@ Implemented for review. Player hits reduce health by 25. At zero health the serv
 ## Moving hitscan
 
 Implemented for review. Message 23 pairs the queued camera ray with the displayed snapshot interval. The world loop resolves a bounded historical query and applies damage to the current life. The [November 29 replay and verification results](devlog/2026-11-29.md) cover all 30 recorded shots, cover, intentional misses, unavailable times and respawn. Live TCP verification remains pending.
+
+## Map resources and room layout
+
+Implemented for review; not yet built or run. Registered maps live in `maps/<Name>/<Name>.json` (PhysicsLab = 1, Atrium = 2 in `GameMaps`). The server embeds each file, and the Unity installer copies the same files to `Resources/Maps/`. JoinAck now carries the map ID and the CRC-32 of the map JSON, and Unity selects the matching map and warns on a checksum mismatch. The server's default layout is Atrium in every room except the last, which is PhysicsLab; `SERVER_ROOM_MAPS` overrides it. `RoomManager` constructed without a layout keeps the earlier flat rooms with PhysicsLab last, which existing tests rely on. Spawn markers and jump pads in the map files remain unused.
+## Character movement
+
+Implemented for review. The world handles directional dashes, crouching with stand-up clearance, and sprinting. Unity requests locomotion snapshots for both the local player and other players in the room. The [movement rules](GameplaySystems.md) and [wire format](Protocol.md#locomotion) describe this stage.
+## Combat audio and incoming damage feedback
+
+Implemented for review. Unity plays gunfire and footsteps and uses snapshot health to drive a vascular vignette. Players who opt into mode 7 receive a private bearing for a confirmed incoming hit. The wire details are in the [protocol](Protocol.md#shot-feedback).

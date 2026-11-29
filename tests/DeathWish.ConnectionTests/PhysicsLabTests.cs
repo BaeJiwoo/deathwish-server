@@ -11,6 +11,8 @@ internal static class PhysicsLabTests
 
     internal static void Run()
     {
+        VerifyCrouchClearance();
+        VerifyDashWallContact();
         var sessions = new SessionManager();
         const int ROOM_COUNT = 5;
         var rooms = new RoomManager(sessions, ROOM_COUNT, 4, 4);
@@ -40,6 +42,53 @@ internal static class PhysicsLabTests
             lab.Shutdown();
         }
         Console.WriteLine("PASS selected PhysicsLab world: admission, floor, platform, opening, ring passage and rim collision");
+    }
+
+    private static void VerifyCrouchClearance()
+    {
+        // Only one front corner of the player overlaps the small overhang; a center ray would miss it.
+        var ceiling = new BoxCollider(new Vector3(0.23f, 1.72f, 0.16f), new Vector3(0.09f, 0.10f, 0.10f));
+        using var physics = new PlayerPhysicsSimulation([new PlaneCollider(Vector3.Zero, 16f, 16f), ceiling], 9.81f);
+        var player = physics.AddPlayer(new Vector3(0, 0, -1));
+        Vector3 initialFeet = physics.GetMotion(player).FootPositionMeters;
+        Require(physics.SetCrouched(player, true) &&
+            Vector3.Distance(initialFeet, physics.GetMotion(player).FootPositionMeters) < 0.001f, "Crouching preserves feet");
+        for (int tick = 0; tick < 12; tick++)
+        {
+            physics.SetHorizontalVelocity(player, 0, GameWorld.CROUCH_SPEED_METERS_PER_SECOND);
+            physics.Step(TICK_SECONDS);
+        }
+        Require(MathF.Abs(physics.GetMotion(player).FootPositionMeters.Z) < 0.01f &&
+            physics.SetCrouched(player, false), "Crouching reaches the overhang and cannot stand beneath its edge");
+
+        for (int tick = 0; tick < 12; tick++)
+        {
+            physics.SetHorizontalVelocity(player, 0, GameWorld.CROUCH_SPEED_METERS_PER_SECOND);
+            physics.Step(TICK_SECONDS);
+        }
+        Vector3 clearedFeet = physics.GetMotion(player).FootPositionMeters;
+        Require(!physics.SetCrouched(player, false) && Vector3.Distance(clearedFeet,
+            physics.GetMotion(player).FootPositionMeters) < 0.001f && physics.HasGroundSupport(player),
+            "Leaving the overhang restores standing without lifting the feet");
+        Console.WriteLine("PASS crouch collider: anchored feet, low overhang, edge clearance and standing recovery");
+    }
+
+    private static void VerifyDashWallContact()
+    {
+        var floor = new PlaneCollider(Vector3.Zero, 12f, 12f);
+        var wall = new BoxCollider(new Vector3(0, 1.5f, 0), new Vector3(0.04f, 3f, 6f));
+        using var physics = new PlayerPhysicsSimulation([floor, wall], 9.81f);
+        var body = physics.AddPlayer(new Vector3(-1.5f, 0, 1));
+        for (int tick = 0; tick < 6; tick++)
+        {
+            physics.SetHorizontalVelocity(body, GameWorld.DASH_SPEED_METERS_PER_SECOND, 0);
+            physics.Step(TICK_SECONDS);
+        }
+        Vector3 feet = physics.GetMotion(body).FootPositionMeters;
+        float contactX = -(wall.SizeMeters.X + PlayerPhysicsSimulation.PLAYER_WIDTH_METERS) / 2f;
+        Require(Math.Abs(feet.X - contactX) < 0.015f && Math.Abs(feet.Y) < 0.015f,
+            $"A dash stops against a 4 cm wall, actual feet {feet}");
+        Console.WriteLine("PASS dash collision: 15 m/s player stops against a 4 cm wall");
     }
 
     private static void VerifyMeshContacts(GameWorld lab)

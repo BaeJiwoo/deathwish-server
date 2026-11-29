@@ -24,3 +24,7 @@ jobs:
         run: dotnet run --project tests/DeathWish.ConnectionTests -c Release
       - name: Verify PhysicsLab geometry
         run: python tools/physics_lab/verify_map.py maps/PhysicsLab/PhysicsLab.json
+      - name: Verify Atrium layout
+        run: |
+          python -m pip install --quiet numpy
+          python features/map-generation/verify_arena.py maps/Atrium/Atrium.json
