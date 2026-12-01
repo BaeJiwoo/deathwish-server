@@ -40,12 +40,25 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
     private readonly TypedIndex _crouchedShape;
     private readonly float _crouchedCenterHeightMeters;
 
-    public PlayerPhysicsSimulation(IReadOnlyList<Collider> staticColliders, float gravityMetersPerSecondSquared)
+    private readonly bool _usesArenaCylinder;
+
+    public PlayerPhysicsSimulation(IReadOnlyList<Collider> staticColliders, float gravityMetersPerSecondSquared, bool usesArenaCylinder = false)
     {
         _simulation = Simulation.Create(_pool, new PlayerContactCallbacks(_barrierHandles),
             new GravityIntegrator(gravityMetersPerSecondSquared), new SolveDescription(SOLVER_ITERATIONS, SUBSTEPS));
-        _playerShape = _simulation.Shapes.Add(CreatePlayerHull(PLAYER_HEIGHT_METERS, out _centerHeightMeters));
-        _crouchedShape = _simulation.Shapes.Add(CreatePlayerHull(CROUCHED_HEIGHT_METERS, out _crouchedCenterHeightMeters));
+        _usesArenaCylinder = usesArenaCylinder;
+        if (usesArenaCylinder)
+        {
+            _playerShape = _simulation.Shapes.Add(new Cylinder(PLAYER_RADIUS_METERS, PLAYER_HEIGHT_METERS));
+            _centerHeightMeters = PLAYER_HEIGHT_METERS / 2;
+            _crouchedShape = _simulation.Shapes.Add(new Cylinder(PLAYER_RADIUS_METERS, CROUCHED_HEIGHT_METERS));
+            _crouchedCenterHeightMeters = CROUCHED_HEIGHT_METERS / 2;
+        }
+        else
+        {
+            _playerShape = _simulation.Shapes.Add(CreatePlayerHull(PLAYER_HEIGHT_METERS, out _centerHeightMeters));
+            _crouchedShape = _simulation.Shapes.Add(CreatePlayerHull(CROUCHED_HEIGHT_METERS, out _crouchedCenterHeightMeters));
+        }
 
         foreach (Collider collider in staticColliders)
         {
@@ -131,6 +144,10 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
     internal bool HasGroundSupport(BodyHandle player)
     {
         Vector3 foot = GetMotion(player).FootPositionMeters;
+        if (_usesArenaCylinder)
+        {
+            return FindGroundSupport(player, foot).Hit.HasValue;
+        }
         foreach (Vector3 offset in SupportOffsets)
         {
             Vector3 start = foot + offset + Vector3.UnitY * GROUND_PROBE_START_METERS;
@@ -185,7 +202,14 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
 
     public void Step(float deltaTimeSeconds)
     {
-        _simulation.Timestep(deltaTimeSeconds);
+        if (_usesArenaCylinder)
+        {
+            StepArena(deltaTimeSeconds);
+        }
+        else
+        {
+            _simulation.Timestep(deltaTimeSeconds);
+        }
     }
 
     public (Vector3 FootPositionMeters, float VerticalVelocityMetersPerSecond) GetMotion(BodyHandle handle)

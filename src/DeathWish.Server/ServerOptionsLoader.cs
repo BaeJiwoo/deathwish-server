@@ -22,6 +22,12 @@ public static class ServerOptionsLoader
         string portText = args.ElementAtOrDefault(1) ?? Resolve("SERVER_PORT", ServerOptions.DefaultPort.ToString(CultureInfo.InvariantCulture));
         string? roomCountText = ResolveOptional("SERVER_ROOM_COUNT");
         byte[]? roomMaps = ParseRoomMaps(ResolveOptional("SERVER_ROOM_MAPS"));
+        bool useDefaultLayout = roomCountText is null && roomMaps is null &&
+            ResolveOptional("SERVER_TDM_ROOM_ID") is null && ResolveOptional("SERVER_TRAINING_ROOM_ID") is null;
+        if (useDefaultLayout)
+        {
+            roomMaps = [GameMaps.ATRIUM, GameMaps.PHYSICS_LAB, GameMaps.TEAM_DEATHMATCH];
+        }
         // A map list alone also sets the room count; both together must agree.
         string roomText = roomCountText ??
             (roomMaps?.Length ?? ServerOptions.DefaultRoomCount).ToString(CultureInfo.InvariantCulture);
@@ -43,7 +49,34 @@ public static class ServerOptionsLoader
             throw new ArgumentException("SERVER_GRAVITY_METERS_PER_SECOND_SQUARED must be a nonnegative finite number.");
         }
 
-        return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared, roomMaps);
+        int? ResolveRoomId(string key)
+        {
+            string? roomIdText = ResolveOptional(key);
+            if (roomIdText is null)
+            {
+                return null;
+            }
+            if (!int.TryParse(roomIdText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int roomId) ||
+                roomId < 1 || roomId > roomCount)
+            {
+                throw new ArgumentException($"{key} must be an integer from 1 to SERVER_ROOM_COUNT.");
+            }
+
+            return roomId;
+        }
+        int? teamDeathmatchRoomId = useDefaultLayout ? roomCount : ResolveRoomId("SERVER_TDM_ROOM_ID");
+        int? trainingRoomId = ResolveRoomId("SERVER_TRAINING_ROOM_ID");
+
+        string teamSizeText = Resolve("SERVER_TDM_TEAM_SIZE",
+            ServerOptions.DEFAULT_TDM_TEAM_SIZE.ToString(CultureInfo.InvariantCulture));
+        if (!int.TryParse(teamSizeText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int teamDeathmatchTeamSize) ||
+            teamDeathmatchTeamSize is < 1 or > MatchState.MAX_TEAM_SIZE)
+        {
+            throw new ArgumentException($"SERVER_TDM_TEAM_SIZE must be an integer from 1 to {MatchState.MAX_TEAM_SIZE}.");
+        }
+
+        return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared, roomMaps,
+            teamDeathmatchRoomId, teamDeathmatchTeamSize, trainingRoomId);
     }
 
     /// <summary>Parses a comma-separated map list such as "Atrium, Flat, PhysicsLab"; blank means the default layout.</summary>
@@ -60,7 +93,7 @@ public static class ServerOptionsLoader
         {
             if (!GameMaps.TryParse(names[index], out maps[index]))
             {
-                throw new ArgumentException("SERVER_ROOM_MAPS entries must be Flat, PhysicsLab or Atrium.");
+                throw new ArgumentException("SERVER_ROOM_MAPS entries must be Flat, PhysicsLab, Atrium or TeamDeathmatch.");
             }
         }
         return maps;

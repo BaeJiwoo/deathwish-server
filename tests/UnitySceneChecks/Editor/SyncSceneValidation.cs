@@ -71,7 +71,7 @@ namespace DeathWish.UnitySceneChecks
             var shoulder = type.GetField("_isLeftShoulder", FLAGS);
             bool savedShoulder = (bool)shoulder.GetValue(client);
             Camera camera = Camera.main;
-            type.GetMethod("SelectMap", FLAGS).Invoke(client, new object[] { false });
+            type.GetMethod("SelectMap", FLAGS).Invoke(client, new object[] { GameMaps.FLAT, 0u });
             Bounds floor = client.transform.Find("Flat map/Grid floor").GetComponent<MeshRenderer>().bounds;
             Require(Vector3.Distance(floor.min, new Vector3(-50, 0, -50)) < 0.001f &&
                 Vector3.Distance(floor.max, new Vector3(50, 0, 50)) < 0.001f, "server floor bounds");

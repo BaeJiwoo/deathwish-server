@@ -54,6 +54,10 @@ if (!$hasRejectedMalformedJson) { throw 'Malformed JSON was accepted.' }
 if ([IO.File]::ReadAllText($manifestPath) -cne $malformedManifestText) { throw 'Malformed JSON was overwritten.' }
 
 # Reproduce an upgrade from the broken installer, then verify a repeated install stays safe.
+New-Item -ItemType Directory -Force -Path "$fixture/Assets/DeathWishMovement/Resources" | Out-Null
+$oldArenaPath = "$fixture/Assets/DeathWishMovement/Resources/TeamDeathmatch.json"
+Copy-Item -LiteralPath (Join-Path $repo 'maps/TeamDeathmatch/TeamDeathmatch.json') -Destination $oldArenaPath
+Copy-Item -LiteralPath (Join-Path $repo 'integrations/Unity/Resources/Maps/TeamDeathmatch.json.meta') -Destination "$oldArenaPath.meta"
 [IO.File]::WriteAllText($manifestPath, $brokenManifestText, (New-Object System.Text.UTF8Encoding($true)))
 for ($attempt = 0; $attempt -lt 2; $attempt++) {
     & (Join-Path $repo 'integrations/Unity/Install.ps1') -UnityProject $fixture -UnityEditorRoot $UnityEditorRoot
@@ -71,6 +75,7 @@ for ($attempt = 0; $attempt -lt 2; $attempt++) {
     if ($manifest.dependencies.'com.unity.modules.animation' -ne '1.0.0') { throw 'Animator module missing.' }
     if ($manifest.dependencies.'com.unity.modules.audio' -ne '1.0.0') { throw 'Hit feedback audio module missing.' }
     if ($manifest.dependencies.'com.unity.ugui' -ne '2.0.0') { throw 'Supported Canvas package missing.' }
+    if ($manifest.dependencies.'com.unity.modules.physics' -ne '1.0.0') { throw 'Required camera physics package missing.' }
     $artFiles = (Get-ChildItem (Join-Path $repo 'integrations/Unity/Resources/HeldRifleArt') -File -Recurse) | ForEach-Object {
         $_.FullName.Substring((Join-Path $repo 'integrations/Unity').Length + 1)
     }
@@ -101,30 +106,41 @@ for ($attempt = 0; $attempt -lt 2; $attempt++) {
         'Resources/ShotFeedback.shader', 'Resources/ShotFeedback.shader.meta',
         'Resources/BarrierField.shader', 'Resources/BarrierField.shader.meta',
         'SyncTestClient.Barriers.cs', 'SyncTestClient.Barriers.cs.meta', 'BarrierWorldView.cs', 'BarrierWorldView.cs.meta',
+        'SyncTestClient.TeamDeathmatch.cs', 'SyncTestClient.TeamDeathmatch.cs.meta',
+        'TeamDeathmatchHud.cs', 'TeamDeathmatchHud.cs.meta', 'ArenaWeaponVisual.cs', 'ArenaWeaponVisual.cs.meta',
         'Resources/SyncTestWorld.shader', 'Resources/SyncTestWorld.shader.meta',
         'Resources/PanoramaSky.shader', 'Resources/PanoramaSky.shader.meta', 'Resources/PrototypePost.shader', 'Resources/PrototypePost.shader.meta',
         'Resources/SkyPanorama.jpg', 'Resources/SkyPanorama.jpg.meta',
         'Resources/PrototypeWall.png', 'Resources/PrototypeWall.png.meta', 'Resources/PrototypeFloor.png', 'Resources/PrototypeFloor.png.meta',
         'Resources/PrototypeSlope.png', 'Resources/PrototypeSlope.png.meta',
-        'Resources/Maps.meta', 'Resources/Maps/PhysicsLab.json.meta', 'Resources/Maps/Atrium.json.meta') + $artFiles + $clipFiles) {
+        'Resources/Maps.meta', 'Resources/Maps/PhysicsLab.json.meta', 'Resources/Maps/Atrium.json.meta',
+        'Resources/Maps/TeamDeathmatch.json.meta') + $artFiles + $clipFiles) {
         $sourceHash = (Get-FileHash (Join-Path $repo "integrations/Unity/$relative")).Hash
         $installedHash = (Get-FileHash "$fixture/Assets/DeathWishMovement/$relative").Hash
         if ($sourceHash -ne $installedHash) { throw "Installed content mismatch: $relative" }
     }
-    foreach ($map in @('PhysicsLab', 'Atrium')) {
+    foreach ($map in @('PhysicsLab', 'Atrium', 'TeamDeathmatch')) {
         $sourceHash = (Get-FileHash (Join-Path $repo "maps/$map/$map.json")).Hash
         $installedHash = (Get-FileHash "$fixture/Assets/DeathWishMovement/Resources/Maps/$map.json").Hash
         if ($sourceHash -ne $installedHash) { throw "Installed map mismatch: $map" }
     }
     if (Test-Path -LiteralPath "$fixture/Assets/DeathWishMovement/Resources/PhysicsLab.json") { throw 'Legacy PhysicsLab resource remains.' }
+    if ((Test-Path -LiteralPath $oldArenaPath) -or (Test-Path -LiteralPath "$oldArenaPath.meta")) { throw 'Legacy TDM resource remains.' }
     $installedScenePath = "$fixture/Assets/DeathWishMovement/Scenes/SyncTestScene.unity"
     if ($attempt -eq 0) {
         $sceneSource = [IO.File]::ReadAllText((Join-Path $repo 'integrations/Unity/Scenes/SyncTestScene.unity'))
         if ([IO.File]::ReadAllText($installedScenePath) -cne $sceneSource) { throw 'Scene installation changed the template.' }
         [IO.File]::AppendAllText($installedScenePath, "`n# User layout customization retained.`n", $utf8WithoutBom)
         $customizedScene = [IO.File]::ReadAllText($installedScenePath)
-    } elseif ([IO.File]::ReadAllText($installedScenePath) -cne $customizedScene) {
-        throw 'Repeated install overwrote the customized scene.'
+        $customizedManifest = ($manifest | ConvertTo-Json -Depth 100 -Compress) + "`n"
+        [IO.File]::WriteAllText($manifestPath, $customizedManifest, $utf8WithoutBom)
+    } else {
+        if ([IO.File]::ReadAllText($installedScenePath) -cne $customizedScene) {
+            throw 'Repeated install overwrote the customized scene.'
+        }
+        if ([IO.File]::ReadAllText($manifestPath) -cne $customizedManifest) {
+            throw 'Repeated install rewrote a compatible manifest.'
+        }
     }
 }
 $manifest = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json

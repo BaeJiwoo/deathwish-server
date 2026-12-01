@@ -43,6 +43,13 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
         byte[] frame;
         switch (type)
         {
+            case MessageType.LatencyReply:
+                long token = PingCodec.DecodeReply(payload);
+                if (Session is not null)
+                {
+                    _rooms.SubmitLatencyReply(Session.SessionId, token);
+                }
+                return;
             case MessageType.SubscribeBarriers:
                 if (payload.Length != 0)
                 {
@@ -100,6 +107,15 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
                 Console.WriteLine($"Received [{context.Channel.RemoteAddress}]: {System.Text.Json.JsonSerializer.Serialize(message)}");
                 frame = PacketCodec.EncodeEcho(MessageType.EchoResponse, message);
                 break;
+            case MessageType.JoinMatchRequest:
+                var matchRequest = MatchCodec.DecodeJoinRequest(payload);
+                if (Session is null)
+                {
+                    throw new InvalidOperationException("Session is not active.");
+                }
+                Session.ReplyToJoin(_rooms, new JoinRoomRequest(matchRequest.RoomId),
+                    matchRequest.Nickname, matchRequest.ReceiveArenaShots);
+                return;
             case MessageType.JoinRoomRequest:
                 JoinRoomRequest request = PacketCodec.DecodeJoinRoomRequest(payload);
                 if (Session is null) throw new InvalidOperationException("Session is not active.");

@@ -39,7 +39,8 @@ public sealed class ClientSession
         Channel = channel;
     }
 
-    internal void ReplyToJoin(RoomManager rooms, JoinRoomRequest request)
+    internal void ReplyToJoin(RoomManager rooms, JoinRoomRequest request, string? nickname = null,
+        bool receiveArenaShots = false)
     {
         // Hold the output gate across admission so the world cannot enqueue JoinAck before this response.
         lock (_outputSync)
@@ -48,7 +49,7 @@ public sealed class ClientSession
             {
                 return;
             }
-            RoomJoinResult result = rooms.Join(SessionId, request.RoomId, request.Mode);
+            RoomJoinResult result = rooms.Join(SessionId, request.RoomId, request.Mode, nickname, receiveArenaShots);
             Send(PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(request.RoomId, result)));
         }
     }

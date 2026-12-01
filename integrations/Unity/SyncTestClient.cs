@@ -166,6 +166,7 @@ namespace DeathWish.Client
                 return;
             }
 
+            _matchHud = new TeamDeathmatchHud(_roomInput, _connectButton, _statusText);
             _isLeftShoulder = PlayerPrefs.GetInt(SHOULDER_PREF, 0) != 0;
             _shoulderCamera.Initialize();
             UpdateShoulderLabel();
@@ -251,6 +252,15 @@ namespace DeathWish.Client
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     await client.ConnectAsync(host, port, timeout.Token);
                     JoinRoomResponse response = await client.JoinCombatFeedbackRoomAsync(room, timeout.Token);
+                    if (response.Result == RoomJoinResult.NicknameRequired)
+                    {
+                        string nickname = _matchHud.NicknameInput.text.Trim();
+                        if (nickname.Length == 0)
+                        {
+                            throw new InvalidOperationException("Enter a nickname to join Team Deathmatch.");
+                        }
+                        response = await client.JoinMatchAsync(room, nickname, receiveArenaShots: true, timeout.Token);
+                    }
                     if (response.Result != RoomJoinResult.Success)
                     {
                         throw new InvalidOperationException("Join failed: " + response.Result);
@@ -261,17 +271,25 @@ namespace DeathWish.Client
                     {
                         return;
                     }
-                    await client.SubscribeBarriersAsync(timeout.Token);
-                    if (generation != _generation)
+                    _isTeamDeathmatch = ack.MapId == GameMaps.TEAM_DEATHMATCH;
+                    if (!_isTeamDeathmatch)
                     {
-                        return;
+                        await client.SubscribeBarriersAsync(timeout.Token);
+                        if (generation != _generation)
+                        {
+                            return;
+                        }
                     }
 
                     bool isMapCurrent = SelectMap(ack.MapId, ack.MapChecksum);
-                    _usesServerAnimation = useServerAnimation;
+                    _usesServerAnimation = useServerAnimation && !_isTeamDeathmatch;
                     _playerId = ack.PlayerId;
                     _lastTick = ack.ServerTick;
                     _positions[_playerId] = new Vector3(ack.X, ack.Y, ack.Z);
+                    if (_isTeamDeathmatch)
+                    {
+                        _yawDegrees = ArenaSpawnYaw(_positions[_playerId]);
+                    }
                     _status = "Connected | " + (ack.MapId == GameMaps.FLAT ? "Flat map" : GameMaps.GetDisplayName(ack.MapId)) +
                         (isMapCurrent ? string.Empty : " | Map differs from the server; rerun Install.ps1");
                 }
@@ -318,9 +336,14 @@ namespace DeathWish.Client
             {
                 ReleaseInput();
             }
+            if (_isTeamDeathmatch)
+            {
+                ReadMatchUpdates();
+                SetScoreboardOpen(_hasFocus && Input.GetKey(KeyCode.Tab));
+            }
             ReadSnapshot(Time.unscaledTimeAsDouble);
             ReadDamageEvents(Time.unscaledTime);
-            bool canControl = LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
+            bool canControl = LocalHealth > 0 && CanPlay() && !_isScoreboardOpen && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
             if (canControl)
             {
                 if (Input.GetKeyDown(KeyCode.V))
@@ -330,12 +353,15 @@ namespace DeathWish.Client
                 _yawDegrees = Mathf.Repeat(_yawDegrees + Input.GetAxisRaw("Mouse X") * LOOK_SENSITIVITY, DEGREES_PER_TURN);
                 _pitchDegrees = Mathf.Clamp(_pitchDegrees - Input.GetAxisRaw("Mouse Y") * LOOK_SENSITIVITY,
                     MIN_PITCH_DEGREES, MAX_PITCH_DEGREES);
-                if (Time.frameCount != _captureFrame && Input.GetKeyDown(KeyCode.LeftAlt) && !_pendingDash.HasValue)
+                if (!_isTeamDeathmatch && Time.frameCount != _captureFrame && Input.GetKeyDown(KeyCode.LeftAlt) && !_pendingDash.HasValue)
                 {
                     // Preserve the key-down direction even if the current send finishes after the keys are released.
                     _pendingDash = CaptureMovement(true, MovementButtons.Dash);
                 }
-                CaptureBarrierInput();
+                if (!_isTeamDeathmatch)
+                {
+                    CaptureBarrierInput();
+                }
             }
             else
             {
@@ -385,6 +411,15 @@ namespace DeathWish.Client
 
         private void ApplyShotResult(string result)
         {
+            if (_isTeamDeathmatch)
+            {
+                // ArenaShot carries the authoritative endpoint and outcome for everyone.
+                if (_sentShots.Count > 0)
+                {
+                    _sentShots.Dequeue();
+                }
+                return;
+            }
             _statusText.text = _status = result;
             _latestRayResult = result;
             Debug.Log(result);
@@ -419,8 +454,15 @@ namespace DeathWish.Client
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     bool hasAction = _actions.Count > 0;
                     ClientShot? shot = hasAction ? _actions.Dequeue() : null;
-                    await client.SendLocomotionAsync(input, aim, timeout.Token);
-                    if (hasAction && LocalHealth > 0 && generation == _generation)
+                    if (_isTeamDeathmatch)
+                    {
+                        await client.SendMoveAsync(new MoveInput(input.Sequence, input.X, input.Z), timeout.Token);
+                    }
+                    else
+                    {
+                        await client.SendLocomotionAsync(input, aim, timeout.Token);
+                    }
+                    if (hasAction && LocalHealth > 0 && generation == _generation && CanPlay() && !_isScoreboardOpen)
                     {
                         if (shot.HasValue)
                         {
@@ -457,20 +499,17 @@ namespace DeathWish.Client
             }
         }
 
-        private void ApplySnapshot(WorldSnapshot snapshot, double nowSeconds)
-        {
-            // If a target arrives early, continue from the current blend to keep the path continuous.
-            float fraction = BlendFraction(nowSeconds);
-            foreach (var player in _positions)
-            {
-                _blendStarts[player.Key] = DisplayPosition(player.Key, player.Value, fraction);
-            }
-            _blendStartSeconds = nowSeconds;
-            SetPositions(snapshot);
-        }
-
         private void ReadSnapshot(double nowSeconds)
         {
+            if (_isTeamDeathmatch)
+            {
+                WorldSnapshot positions = _client.LatestSnapshot;
+                if (positions != null && (!_hasSnapshot || positions.ServerTick > _lastTick))
+                {
+                    ApplySnapshot(positions, nowSeconds);
+                }
+                return;
+            }
             ApplyBarrierRoster(_client.LatestBarriers);
             GaitWorldSnapshot snapshot = _client.LatestGaitSnapshot;
             if (snapshot != null && (!_hasSnapshot || snapshot.Positions.ServerTick > _lastTick))
@@ -702,6 +741,7 @@ namespace DeathWish.Client
         {
             [DataMember(Name = "objects", IsRequired = true)] public LabObject[] Objects { get; set; }
             [DataMember(Name = "caution")] public LabObject Caution { get; set; }
+            [DataMember(Name = "spawns")] public MapSpawn[] Spawns { get; set; }
         }
 
         [DataContract]
@@ -785,6 +825,11 @@ namespace DeathWish.Client
                 CreateLabPart(data.Caution, root.transform, new[] { _cautionMaterial }, false);
             }
 
+            if (mapId == GameMaps.TEAM_DEATHMATCH)
+            {
+                _arenaSpawns = data.Spawns ?? Array.Empty<MapSpawn>();
+                CreateArenaMaterials();
+            }
             loaded = new LoadedMap { Root = root, Checksum = GameMaps.ComputeChecksum(json) };
             _maps.Add(mapId, loaded);
             return loaded;
@@ -882,7 +927,7 @@ namespace DeathWish.Client
             RenderWorld(Time.unscaledTimeAsDouble);
             _damageScreen?.Render(_yawDegrees, Time.unscaledTime);
             if (_playerId == 0 || LocalHealth == 0 || !_hasFocus || Cursor.lockState != CursorLockMode.Locked ||
-                Time.frameCount == _captureFrame)
+                Time.frameCount == _captureFrame || !CanPlay() || _isScoreboardOpen)
             {
                 return;
             }
@@ -891,7 +936,10 @@ namespace DeathWish.Client
             {
                 _actions.Enqueue(null);
             }
-            if (Input.GetMouseButtonDown(0) && _sentShots.Count + _actions.Count < MAX_BUFFERED_ACTIONS &&
+            bool wantsToFire = _isTeamDeathmatch
+                ? Input.GetMouseButton(0) && Time.unscaledTime >= _nextShotSeconds
+                : Input.GetMouseButtonDown(0);
+            if (wantsToFire && _sentShots.Count + _actions.Count < MAX_BUFFERED_ACTIONS &&
                 _viewCamera != null && _markers.TryGetValue(_playerId, out Transform marker))
             {
                 QueueLocalShot(marker, Time.unscaledTimeAsDouble);
@@ -900,6 +948,19 @@ namespace DeathWish.Client
 
         private void QueueLocalShot(Transform marker, double nowSeconds)
         {
+            if (_isTeamDeathmatch)
+            {
+                ClientShot arenaShot = CaptureShot(marker);
+                _nextShotSeconds = (float)nowSeconds + ARENA_FIRE_INTERVAL_SECONDS;
+                if (_arenaWeapons.TryGetValue(_playerId, out ArenaWeaponVisual weapon))
+                {
+                    weapon.Fire((float)nowSeconds, arenaShot.Aim.direction);
+                    _cameraWeapon.Fire((float)nowSeconds, arenaShot.Aim.direction);
+                }
+                _actions.Enqueue(arenaShot);
+                _worldAudio?.PlayShot(arenaShot.TrailStart, true);
+                return;
+            }
             if (!_renderedShotTime.HasValue)
             {
                 return;
@@ -1011,6 +1072,12 @@ namespace DeathWish.Client
             }
             foreach (long playerId in _departedPlayers)
             {
+                if (_isTeamDeathmatch)
+                {
+                    _arenaWeapons.Remove(playerId);
+                    _respawnSnapshotTicks.Remove(playerId);
+                    _matchHud.RemoveNameplate(playerId);
+                }
                 _combatPlayers.Remove(playerId);
                 _markers.Remove(playerId);
                 _positionGizmos.Remove(playerId);
@@ -1030,6 +1097,11 @@ namespace DeathWish.Client
             foreach (var player in _positions)
             {
                 bool isLocalPlayer = player.Key == _playerId;
+                if (_isTeamDeathmatch)
+                {
+                    RenderArenaPlayer(player.Key, player.Value, fraction, isLocalPlayer, (float)nowSeconds);
+                    continue;
+                }
                 if (!_markers.TryGetValue(player.Key, out Transform marker))
                 {
                     marker = new GameObject(isLocalPlayer ? $"Me {player.Key}" : $"Player {player.Key}").transform;
@@ -1082,14 +1154,20 @@ namespace DeathWish.Client
             float pivotHeightMeters = Mathf.Max(CAMERA_CLEARANCE_METERS, _shoulderCamera.HeightMeters - _renderedLocalCrouchDropMeters);
             Vector3 pivot = position + Vector3.up * pivotHeightMeters;
             float side = _isLeftShoulder ? -1f : 1f;
+            float sideMeters = _isTeamDeathmatch ? ArenaCameraSide(orbit) : _shoulderCamera.SideMeters;
             Vector3 boom = orbit * Vector3.back * _shoulderCamera.DistanceMeters +
-                yaw * Vector3.right * (side * _shoulderCamera.SideMeters);
+                yaw * Vector3.right * (side * sideMeters);
             if (Physics.SphereCast(pivot, CAMERA_CLEARANCE_METERS, boom.normalized, out RaycastHit hit,
                 boom.magnitude, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
             {
                 boom = boom.normalized * hit.distance;
             }
             _viewCamera.SetPositionAndRotation(pivot + boom, orbit);
+            if (_isTeamDeathmatch)
+            {
+                UpdateLocalWeaponView(boom.magnitude, (float)nowSeconds);
+                RenderNameplates();
+            }
         }
 
         private void RenderSnapshotPlayer(Transform marker, long id, Vector3 position, bool hasAnimation,
@@ -1260,6 +1338,7 @@ namespace DeathWish.Client
             _hostInput.interactable = canConnect;
             _portInput.interactable = canConnect;
             _roomInput.interactable = canConnect;
+            _matchHud.NicknameInput.interactable = canConnect;
             _connectButton.interactable = canConnect;
             _captureButton.interactable = _playerId != 0;
             _disconnectButton.interactable = _client != null;
@@ -1282,10 +1361,15 @@ namespace DeathWish.Client
             bool canControl = _hasFocus && Cursor.lockState == CursorLockMode.Locked && _playerId != 0;
             if (_aimHud != null && _connectionPanel != null)
             {
-                _aimHud.SetActive(canControl);
-                _connectionPanel.SetActive(!canControl);
-                if (canControl && _aimResult != null)
+                _aimHud.SetActive(canControl && !_isScoreboardOpen);
+                _connectionPanel.SetActive(!canControl && !_isScoreboardOpen);
+                if (_isTeamDeathmatch && canControl && !_isScoreboardOpen && _aimResult != null)
                 {
+                    RefreshArenaAimResult();
+                }
+                else if (canControl && _aimResult != null)
+                {
+                    _aimResult.color = Color.white;
                     _aimResult.text = LocalHealth == 0 ? "Eliminated | Waiting to respawn" : FormatPosition(position) + "\n" + _latestRayResult;
                 }
             }
@@ -1358,6 +1442,12 @@ namespace DeathWish.Client
 
         private void OnDestroy()
         {
+            _matchHud?.Dispose();
+            Destroy(_redMaterial);
+            Destroy(_blueMaterial);
+            Destroy(_weaponMaterial);
+            Destroy(_weaponAccentMaterial);
+            Destroy(_muzzleFlashMaterial);
             _barrierView?.Dispose();
             _feedback?.Dispose();
             _hitFeedback?.Dispose();
@@ -1391,6 +1481,7 @@ namespace DeathWish.Client
             {
                 SelectMap(GameMaps.PHYSICS_LAB, 0);
             }
+            ResetArena();
             ++_generation;
             CancellationTokenSource cancellation = _cancellation;
             ConnectionTestClient client = _client;

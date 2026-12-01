@@ -11,10 +11,22 @@ namespace DeathWish.MockClient.Core;
 /// <summary>A single-use connection. Await each request before starting another.</summary>
 public sealed class ConnectionTestClient : IDisposable
 {
+    private const int MAX_PENDING_KILLS = 64;
+    private const int MAX_PENDING_SHOTS = 64;
+    private const int LATENCY_REPLY_TIMEOUT_MS = 5000;
+
     private readonly TcpClient _client = new TcpClient();
     private readonly PacketReader _reader = new PacketReader();
     private readonly object _sync = new object();
     private readonly TaskCompletionSource<bool> _disconnected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly SemaphoreSlim _writeGate = new SemaphoreSlim(1, 1);
+    private readonly Queue<KillEvent> _killEvents = new Queue<KillEvent>();
+    private readonly Queue<ArenaShot> _arenaShots = new Queue<ArenaShot>();
+    private bool _requestedArenaShots;
+    private bool _receivesArenaShots;
+    private MatchState? _latestMatchState;
+    private long _lastKillTick;
+    private long _lastShotTick;
     private TaskCompletionSource<byte[]>? _pendingResponse;
     private MessageType _expectedResponse;
     private bool _closed;
@@ -128,6 +140,18 @@ public sealed class ConnectionTestClient : IDisposable
         }
     }
 
+    /// <summary>Returns the latest immutable arena state, or null before its first update. Safe to read from the UI thread.</summary>
+    public MatchState? LatestMatchState
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _latestMatchState;
+            }
+        }
+    }
+
     /// <summary>Waits for actual player creation. Cancellation permanently closes the connection.</summary>
     public async Task<JoinAck> WaitForAdmissionAsync(CancellationToken cancellationToken)
     {
@@ -233,6 +257,20 @@ public sealed class ConnectionTestClient : IDisposable
     public Task<JoinRoomResponse> JoinCombatFeedbackRoomAsync(int roomId, CancellationToken cancellationToken) =>
         JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.CombatFeedback), cancellationToken);
 
+    /// <summary>Requests admission with a validated nickname. Await actual world admission separately.</summary>
+    public Task<JoinRoomResponse> JoinMatchAsync(int roomId, string nickname, CancellationToken cancellationToken)
+    {
+        return JoinMatchAsync(roomId, nickname, false, cancellationToken);
+    }
+
+    /// <summary>Requests named admission with optional arena shot events. The first accepted join fixes the capability.</summary>
+    public Task<JoinRoomResponse> JoinMatchAsync(int roomId, string nickname, bool receiveArenaShots, CancellationToken cancellationToken)
+    {
+        byte[] payload = MatchCodec.EncodeJoinRequest(roomId, nickname, receiveArenaShots);
+        return RequestAsync(payload, MessageType.JoinRoomResponse, PacketCodec.DecodeJoinRoomResponse, cancellationToken,
+            new JoinRoomRequest(roomId), receiveArenaShots);
+    }
+
     private Task<JoinRoomResponse> JoinAsync(JoinRoomRequest request, CancellationToken cancellationToken)
     {
         byte[] payload = PacketCodec.EncodeJoinRoomRequest(request);
@@ -256,6 +294,24 @@ public sealed class ConnectionTestClient : IDisposable
 
     public Task SendRayAsync(CameraRay ray, CancellationToken cancellationToken) =>
         SendInputAsync(ActionCodec.EncodeRay(ray), cancellationToken);
+
+    /// <summary>Removes the oldest buffered kill. Safe to call from the UI thread.</summary>
+    public bool TryReadKillEvent(out KillEvent kill)
+    {
+        lock (_sync)
+        {
+            return _killEvents.TryDequeue(out kill);
+        }
+    }
+
+    /// <summary>Removes the oldest buffered accepted shot. The buffer drops oldest events when full. Safe to call from the UI thread.</summary>
+    public bool TryReadArenaShot(out ArenaShot shot)
+    {
+        lock (_sync)
+        {
+            return _arenaShots.TryDequeue(out shot);
+        }
+    }
 
     private async Task SendInputAsync(byte[] frame, CancellationToken cancellationToken, bool subscribeBarriers = false)
     {
@@ -283,7 +339,7 @@ public sealed class ConnectionTestClient : IDisposable
         {
             try
             {
-                await _client.GetStream().WriteAsync(frame, 0, frame.Length, cancellationToken).ConfigureAwait(false);
+                await WriteFrameAsync(frame, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
             }
             catch (Exception exception)
@@ -303,7 +359,7 @@ public sealed class ConnectionTestClient : IDisposable
     }
 
     private async Task<T> RequestAsync<T>(byte[] payload, MessageType expectedResponse,
-        Func<byte[], T> decode, CancellationToken cancellationToken, JoinRoomRequest? join = null)
+        Func<byte[], T> decode, CancellationToken cancellationToken, JoinRoomRequest? join = null, bool receiveArenaShots = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -318,6 +374,7 @@ public sealed class ConnectionTestClient : IDisposable
             }
             _expectedResponse = expectedResponse;
             _requestedJoin = join;
+            _requestedArenaShots = receiveArenaShots;
             _pendingResponse = response;
         }
 
@@ -325,8 +382,7 @@ public sealed class ConnectionTestClient : IDisposable
         {
             try
             {
-                NetworkStream stream = _client.GetStream();
-                await stream.WriteAsync(payload, 0, payload.Length, cancellationToken).ConfigureAwait(false);
+                await WriteFrameAsync(payload, cancellationToken).ConfigureAwait(false);
                 byte[] received = await response.Task.ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 return decode(received);
@@ -343,6 +399,20 @@ public sealed class ConnectionTestClient : IDisposable
             {
                 lock (_sync) { _pendingResponse = null; }
             }
+        }
+    }
+
+    private async Task WriteFrameAsync(byte[] frame, CancellationToken cancellationToken)
+    {
+        // A probe reply can run alongside one user operation, but their bytes cannot share a write.
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _client.GetStream().WriteAsync(frame, 0, frame.Length, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _writeGate.Release();
         }
     }
 
@@ -364,10 +434,33 @@ public sealed class ConnectionTestClient : IDisposable
                     return;
                 }
 
+                long? latestProbe = null;
                 _reader.Feed(buffer.AsSpan(0, count), (type, payload) =>
                 {
                     lock (_sync)
                     {
+                        if (type == MessageType.LatencyProbe)
+                        {
+                            RequireArenaAdmission();
+                            // The server only measures its newest outstanding probe.
+                            latestProbe = PingCodec.DecodeProbe(payload);
+                            return;
+                        }
+                        if (type == MessageType.MatchState)
+                        {
+                            ReceiveMatchState(payload);
+                            return;
+                        }
+                        if (type == MessageType.KillEvent)
+                        {
+                            ReceiveKillEvent(payload);
+                            return;
+                        }
+                        if (type == MessageType.ArenaShot)
+                        {
+                            ReceiveArenaShot(payload);
+                            return;
+                        }
                         if (type == MessageType.BarrierRoster)
                         {
                             if (!_acceptsBarrierRoster || _admission.Task.Status != TaskStatus.RanToCompletion)
@@ -446,6 +539,7 @@ public sealed class ConnectionTestClient : IDisposable
                                 {
                                     _acceptedRoom = response.RoomId;
                                     _snapshotMode = join.Mode;
+                                    _receivesArenaShots = _requestedArenaShots;
                                 }
                             }
                         }
@@ -453,12 +547,104 @@ public sealed class ConnectionTestClient : IDisposable
                             throw new InvalidDataException("Unexpected response.");
                     }
                 });
+                if (latestProbe is long token)
+                {
+                    using var timeout = new CancellationTokenSource(LATENCY_REPLY_TIMEOUT_MS);
+                    await WriteFrameAsync(PingCodec.EncodeReply(token), timeout.Token).ConfigureAwait(false);
+                }
             }
         }
         catch (Exception exception)
         {
             Close(exception);
         }
+    }
+
+    // Called only by the receive loop under the connection lock.
+    private void ReceiveMatchState(byte[] payload)
+    {
+        MatchState state = MatchCodec.DecodeState(payload);
+        JoinAck admission = ValidateMatchMessage(state.RoomId, state.ServerTick);
+        if (_latestMatchState != null && state.ServerTick <= _latestMatchState.ServerTick)
+        {
+            throw new InvalidDataException("Match state tick did not advance.");
+        }
+
+        foreach (MatchPlayer player in state.Players)
+        {
+            if (player.PlayerId == admission.PlayerId)
+            {
+                _latestMatchState = state;
+                return;
+            }
+        }
+        throw new InvalidDataException("Match state is missing the admitted player.");
+    }
+
+    // Called only by the receive loop under the connection lock.
+    private void ReceiveKillEvent(byte[] payload)
+    {
+        KillEvent kill = MatchCodec.DecodeKill(payload);
+        ValidateMatchMessage(kill.RoomId, kill.ServerTick);
+        if (kill.ServerTick < _lastKillTick)
+        {
+            throw new InvalidDataException("Kill event tick went backwards.");
+        }
+
+        _lastKillTick = kill.ServerTick;
+        if (_killEvents.Count == MAX_PENDING_KILLS)
+        {
+            _killEvents.Dequeue();
+        }
+        _killEvents.Enqueue(kill);
+    }
+
+    // Called only by the receive loop under the connection lock.
+    private void ReceiveArenaShot(byte[] payload)
+    {
+        if (!_receivesArenaShots)
+        {
+            throw new InvalidDataException("Unexpected arena shot event.");
+        }
+
+        ArenaShot shot = MatchCodec.DecodeShot(payload);
+        ValidateMatchMessage(shot.RoomId, shot.ServerTick);
+        if (shot.ServerTick < _lastShotTick)
+        {
+            throw new InvalidDataException("Arena shot tick went backwards.");
+        }
+
+        _lastShotTick = shot.ServerTick;
+        if (_arenaShots.Count == MAX_PENDING_SHOTS)
+        {
+            _arenaShots.Dequeue();
+        }
+        _arenaShots.Enqueue(shot);
+    }
+
+    private JoinAck ValidateMatchMessage(int roomId, long serverTick)
+    {
+        JoinAck admission = RequireArenaAdmission();
+        if (roomId != admission.RoomId || serverTick < admission.ServerTick)
+        {
+            throw new InvalidDataException("Match message does not match world admission.");
+        }
+        return admission;
+    }
+
+    private JoinAck RequireArenaAdmission()
+    {
+        if (_admission.Task.Status != TaskStatus.RanToCompletion)
+        {
+            throw new InvalidDataException("Match message before world admission.");
+        }
+
+        JoinAck admission = _admission.Task.Result;
+        if (admission.MapId != GameMaps.TEAM_DEATHMATCH)
+        {
+            throw new InvalidDataException("Match message outside the arena.");
+        }
+        return admission;
     }
 
     // Called only by the receive loop under the connection lock.

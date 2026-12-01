@@ -37,6 +37,7 @@ namespace DeathWish.Client
         private static readonly Color TrailColor = new Color(1f, 0.83f, 0.34f);
         private static readonly Color TerrainColor = new Color(1f, 0.55f, 0.12f);
         private static readonly Color PlayerColor = new Color(1f, 0.2f, 0.32f);
+        private static readonly Color TeammateColor = new Color(0.5f, 0.75f, 1f);
         private readonly Transform _parent;
         private readonly Material _material;
         private readonly Effect[] _history = new Effect[HISTORY_SIZE];
@@ -98,6 +99,29 @@ namespace DeathWish.Client
 
         public void Show(ClientShot shot, Vector3 origin, Vector3 end, ShotTarget target, float now)
         {
+            Color impact = target == ShotTarget.Body || target == ShotTarget.Head ? PlayerColor : TerrainColor;
+            ShowTrail(origin, end, shot.TrailStart, shot.Aim.direction, target != ShotTarget.Miss, impact, now);
+        }
+
+        internal void ShowArenaShot(Vector3 origin, Vector3 end, Vector3 trailStart, ArenaShotOutcome outcome, float now)
+        {
+            Vector3 displacement = end - origin;
+            if (displacement.sqrMagnitude <= 0.0001f)
+            {
+                return;
+            }
+            Color impact = outcome switch
+            {
+                ArenaShotOutcome.Damage => PlayerColor,
+                ArenaShotOutcome.PlayerContact => TeammateColor,
+                _ => TerrainColor
+            };
+            ShowTrail(origin, end, trailStart, displacement.normalized, outcome != ArenaShotOutcome.Miss, impact, now);
+        }
+
+        private void ShowTrail(Vector3 origin, Vector3 end, Vector3 trailStart, Vector3 direction, bool hasHit,
+            Color impactColor, float now)
+        {
             Effect effect = _history[_next];
             if (effect == null)
             {
@@ -112,16 +136,16 @@ namespace DeathWish.Client
                 _history[_next] = effect;
             }
             _next = (_next + 1) % HISTORY_SIZE;
-            effect.Start = shot.TrailStart;
+            effect.Start = trailStart;
             effect.Origin = origin;
             effect.End = end;
-            effect.HasHit = target != ShotTarget.Miss;
-            effect.HitColor = target == ShotTarget.Body || target == ShotTarget.Head ? PlayerColor : TerrainColor;
+            effect.HasHit = hasHit;
+            effect.HitColor = impactColor;
             effect.StartSeconds = now;
             effect.GizmoUntil = now + GIZMO_SECONDS;
             effect.IsVisible = true;
-            effect.Impact.transform.SetPositionAndRotation(end - shot.Aim.direction * 0.025f,
-                Quaternion.LookRotation(shot.Aim.direction));
+            effect.Impact.transform.SetPositionAndRotation(end - direction * 0.025f,
+                Quaternion.LookRotation(direction));
             Animate(effect, 0f);
         }
 

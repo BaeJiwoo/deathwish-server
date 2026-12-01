@@ -13,10 +13,12 @@ public sealed class Room
 
     internal Room(int roomId, object sync, int admissionCapacity, int maxCommandsPerTick, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        byte mapId = GameMaps.FLAT)
+        byte mapId = GameMaps.FLAT, int teamDeathmatchTeamSize = ServerOptions.DEFAULT_TDM_TEAM_SIZE,
+        bool isTrainingRoom = false)
     {
         RoomId = roomId;
-        World = new GameWorld(roomId, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId);
+        World = new GameWorld(roomId, admissionCapacity, maxCommandsPerTick, timeProvider,
+            gravityMetersPerSecondSquared, mapId, teamDeathmatchTeamSize, isTrainingRoom);
         _sync = sync;
     }
 

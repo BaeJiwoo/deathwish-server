@@ -20,12 +20,18 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 2 | EchoResponse | Server to client | Same text as request |
 | 3 | JoinRoomRequest | Client to server | RoomId: signed int32, big-endian, followed by an optional animation flag |
 | 4 | JoinRoomResponse | Server to client | Requested RoomId: signed int32, big-endian; result: byte |
-| 5 | JoinAck | Server to client | RoomId, PlayerId, ServerTick, spawn X/Y/Z |
+| 5 | JoinAck | Server to client | RoomId, PlayerId, ServerTick, spawn X/Y/Z, optional map ID |
 | 6 | MoveInput | Client to server | Sequence: uint32; direction X/Z: float32 |
 | 7 | WorldSnapshot | Server to client | RoomId, ServerTick, player count, complete player states |
 | 8 | Jump | Client to server | Empty payload. One Space press |
 | 9 | CameraRay | Client to server | Six big-endian float32 values. Camera offset XYZ in world axes from rendered feet (meters), then unit forward XYZ |
 | 10 | RaycastResult | Server to requesting client | UTF-8 text with hit kind, player ID when applicable, world point and distance in meters, or a miss |
+| 11 | JoinMatchRequest | Client to server | RoomId int32, optional capability marker and flags, then the UTF-8 nickname |
+| 12 | MatchState | Server to client | Full match roster and state |
+| 13 | KillEvent | Server to client | One confirmed kill |
+| 14 | LatencyProbe | Server to client | Positive opaque int64 token |
+| 15 | LatencyReply | Client to server | The exact int64 token from the probe |
+| 16 | ArenaShot | Server to opted-in arena clients | Accepted firing event with authoritative ray endpoints and outcome |
 | 17 | AnimatedWorldSnapshot | Server to mode 1 client | Full positional snapshot, rig ID, server time and ordered bone poses |
 | 18 | GaitWorldSnapshot | Server to mode 2 client | Full positional snapshot, server time and ordered gait states |
 | 19 | AimedMoveInput | Client to server | MoveInput payload followed by signed int16 camera yaw and pitch |
@@ -67,6 +73,7 @@ The request contains no SessionId; the server will identify the sender from its 
 | RoomNotFound | 2 | Positive room ID does not identify an existing room |
 | AlreadyInAnotherRoom | 3 | Admission refused; existing membership is retained |
 | WorldUnavailable | 4 | World admission capacity is exhausted, or server/world shutdown has begun |
+| NicknameRequired | 5 | The client attempted to join TeamDeathmatch using an unnamed room request |
 
 The result code conveys success or failure; there is no separate boolean or free-text reason.
 SessionUnavailable does not guarantee that an already closed connection can receive a response.
@@ -94,7 +101,7 @@ null payload arrays throw ArgumentNullException. PacketReader checks framing and
 the message-specific codec checks payload contents and the endpoint checks direction.
 Malformed room messages close the connection, while valid admission
 failures return JoinRoomResponse. A positive nonexistent room ID is a valid request.
-Zero-length payloads are valid for Echo only. Requests and responses use TCP ordering;
+Zero-length payloads are valid for Echo and Jump. Requests and responses use TCP ordering;
 the client API allows one outstanding request at a time across both Echo and room admission.
 
 The server processes complete requests in arrival order, including mixed Echo and room requests.
@@ -179,6 +186,46 @@ Raycast miss
 
 Deploy the updated Unity result parser with the server. Earlier Unity builds expect player reports to end at the distance.
 
+## TeamDeathmatch protocol
+
+`JoinMatchRequest` uses a positive int32 room ID at offset 0 and the nickname through the end of its payload. The nickname begins at offset 4 for the original request. To receive `ArenaShot` events, add bytes `00 01` at offsets 4 and 5 and begin the nickname at offset 6. The zero marker is distinguishable from a valid nickname because NUL is forbidden in names. Flag byte `01` is the only valid extension value. The first successful room join fixes the capability for the admission. The original request remains supported and receives no `ArenaShot` events. The request is followed by a normal `JoinRoomResponse` and, on admission, `JoinAck`. The client trims the nickname before encoding it. The wire name is 1 to 16 Unicode scalar values, up to 64 UTF-8 bytes, and must have no surrounding whitespace. Controls, format characters, line and paragraph separators, and angle brackets are rejected. Players are identified by PlayerId. Multiple players can choose the same nickname.
+
+TeamDeathmatch sends `MatchState` and `KillEvent` after its `JoinAck`. Flat and PhysicsLab keep their original position-only world snapshots. The normal world snapshot still supplies TeamDeathmatch positions. A player with zero health stays in the match roster while their body is unavailable. The receiver uses increasing server ticks for match state and applies each kill event once. Several kills can share a tick.
+
+| MatchState offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | RoomId, int32 |
+| 4 | 8 | ServerTick, int64 |
+| 12 | 1 | MatchPhase, 0 Waiting, 1 Playing, 2 Finished |
+| 13 | 1 | Winner, 0 absent, 1 Red, 2 Blue |
+| 14 | 4 | RedScore, int32 |
+| 18 | 4 | BlueScore, int32 |
+| 22 | 1 | PlayerCount, at most 10 |
+| 23 | variable | Player records |
+
+Each player record contains PlayerId (int64), team (byte, 1 Red or 2 Blue), health (byte, 0–100), kills, deaths, assists, and ping milliseconds (four int32 values), followed by a nickname. Ping uses -1 before a measurement is available. Each record nickname is prefixed with its UTF-8 byte length in one byte. Team capacity is five players.
+
+`KillEvent` consists of RoomId (int32), ServerTick (int64), attacker PlayerId (int64) and victim PlayerId (int64), followed by the attacker and victim nicknames, each with the same one-byte length prefix. All integers use big-endian byte order. The feed receives the names stored at the time of the kill.
+
+| ArenaShot offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | RoomId, positive int32 |
+| 4 | 8 | ServerTick, positive int64 |
+| 12 | 8 | ShooterPlayerId, positive int64 |
+| 20 | 12 | Origin XYZ in meters, three finite float32 values |
+| 32 | 12 | End XYZ in meters, three finite float32 values |
+| 44 | 1 | Outcome, 0 Miss, 1 Terrain, 2 PlayerContact, 3 Damage |
+
+All fields use the simulation world axes and big-endian encoding. After `JoinAck`, each accepted shot is sent to subscribed clients in its arena, including the shooter if subscribed. Ticks never decrease and multiple shooters may share a tick. `PlayerContact` means the ray hit a player body without applying damage, such as a teammate. `Damage` confirms that the hit reduced an enemy's health. The origin is the server body's shot origin. The end is the hit point or the end of the tested ray on an ordinary miss. If terrain occludes the camera from the body origin, the event is a miss with identical origin and end so no tracer crosses the obstruction. Cooldown and inactive player or match rejections yield the existing `RaycastResult` miss and no firing event. Overflow of the server's pending action queue remains a connection error. Subscribed clients must still drain the original `RaycastResult` response stream. Core holds the latest 64 shot events in receive order and discards the oldest when full.
+
+Core exposes the opt-in `JoinMatchAsync(int roomId, string nickname, bool receiveArenaShots, CancellationToken)` overload and `TryReadArenaShot`. Use the original overload to join without the extension. A client that requests the extension requires a server supporting it.
+
+TeamDeathmatch begins in Waiting and moves to Playing when both teams fill. A confirmed enemy kill adds one team point. The game transitions to Finished when a team reaches 10 points and publishes its winner. The other active attackers who damaged the victim within the preceding five simulation seconds receive one assist. A departure frees the slot and retains scores. During play, a replacement joins the smaller team. After a finish, new admission waits for the room to empty and reset.
+
+The training room also uses the TeamDeathmatch map ID and packet layouts. It enters Playing on its first active admission and has five slots per team. Health, death, the three-second respawn and stats follow the same rules. A training room keeps playing when a team reaches 10 points and omits a winner. The MockClient's local patrol controller sends normal movement and jump frames and observes roster health, deaths and position snapshots to recover from respawns.
+
+After admission and the initial match state, the server sends an eight-byte `LatencyProbe`. The client automatically responds with the same token in `LatencyReply`. Each admission has at most one outstanding token. The server sends probes at least two seconds apart and accepts the matching reply within five seconds of the send. Using its monotonic clock, it rounds the measured RTT to integer milliseconds and includes it in later match state. Unmatched or expired replies cannot set a latency value. A missing measurement is -1.
+
 ## Lifecycle
 
 Core continuously reads the socket. EOF completes `Disconnected`; reset and receive errors populate `DisconnectError`. Pending Echo and room requests fail on closure. The console waits for input and disconnection concurrently. No application shutdown packet is defined. Silent network loss while idle requires a future heartbeat policy.
@@ -208,10 +255,7 @@ SERVER_TICK_RATE=30
 ```
 
 Change SERVER_ROOM_COUNT to 10 and restart to create rooms 1 through 10 without rebuilding.
-By default every room except the last uses Atrium and the last room uses PhysicsLab; a single room is PhysicsLab.
-Set `SERVER_ROOM_MAPS` to a comma-separated list such as `Atrium,Flat,PhysicsLab` to choose each room's map
-(case-insensitive). The list alone also sets the room count; with SERVER_ROOM_COUNT both must agree. A blank value keeps the default.
-The startup line lists the map of every room.
+With no room configuration the server starts Atrium (room 1), PhysicsLab (room 2), and TeamDeathmatch (room 3). An explicit room count or comma-separated SERVER_ROOM_MAPS selects a custom layout. SERVER_TDM_ROOM_ID selects the match room and SERVER_TRAINING_ROOM_ID selects an optional separate team training room. SERVER_TDM_TEAM_SIZE ranges from 1 to 5 and defaults to 5. The startup line lists the configured rooms.
 Change SERVER_TICK_RATE to 60 and restart to target 60 world updates per second in every room.
 Address must be an IP literal, port must be 1 through 65535, and room count and tick rate must be
 positive int32 values. Code defaults are 127.0.0.1, 7777, 2 rooms, and 30 Hz. Options are read only
@@ -222,7 +266,7 @@ World ticks now process queued admission/departure and maintain player identity 
 position. Each room allows at most 1024 outstanding admissions (pending, active, or waiting for
 removal), and processes at most 128 world commands per tick. Each admission reserves its own
 Leave command, so full admission capacity cannot drop cleanup. These are code defaults rather
-than environment options. The complete ordering and shutdown contract is in [WorldAdmissionDesign.md](WorldAdmissionDesign.md).
+than environment options. TDM admission is capped by twice its configured team size and uses the authored spawn slots. The complete ordering and shutdown contract is in [WorldAdmissionDesign.md](WorldAdmissionDesign.md).
 The minimal `.env` reader supports KEY=VALUE, blank lines, full-line # comments, whitespace,
 single/double-quoted literal values, and trailing # comments (unquoted comments require preceding
 whitespace). Duplicate keys use the last value. Keys are case-sensitive in the file; unrelated
@@ -260,7 +304,7 @@ Exit code 2 indicates socket checks were skipped due to environment permissions.
 
 ## World admission completion (Stage 5)
 
-JoinAck (type 5) has a 32-byte base payload. A flat room sends only the base payload. A room with a map resource appends five bytes: the map ID at offset 32 and the big-endian CRC-32 of the map JSON at offsets 33–36 (37 bytes in total). Map IDs are defined in `GameMaps`: 1 = PhysicsLab, 2 = Atrium. The checksum is the IEEE CRC-32 of the file with CRLF pairs read as LF, so Windows and Unix checkouts match; zero means not provided. Decoders also accept the older 33-byte form (map ID only, checksum treated as zero). A map extension with ID 0 and any other length are invalid. Clients that only understand the 32- or 33-byte forms must be updated before joining a room with a map. All integers and IEEE-754
+JoinAck (type 5) has a 32-byte base payload. A flat room sends only the base payload. A room with a map resource appends five bytes: the map ID at offset 32 and the big-endian CRC-32 of the map JSON at offsets 33–36 (37 bytes in total). Map IDs are defined in `GameMaps`: 1 = PhysicsLab, 2 = Atrium, 3 = TeamDeathmatch. The checksum is the IEEE CRC-32 of the file with CRLF pairs read as LF, so Windows and Unix checkouts match; zero means not provided. Decoders also accept the older 33-byte form (map ID only, checksum treated as zero). A map extension with ID 0 and any other length are invalid. Clients that only understand the 32- or 33-byte forms must be updated before joining a room with a map. All integers and IEEE-754
 binary32 position bits use big-endian byte order. Invalid lengths, nonpositive IDs/ticks, and
 nonfinite coordinates are protocol errors. RoomId is positive int32; PlayerId and ServerTick are positive int64.
 

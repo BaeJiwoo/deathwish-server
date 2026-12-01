@@ -79,7 +79,8 @@ public sealed partial class GameWorld
     internal GameWorld(int roomId, int admissionCapacity = DEFAULT_ADMISSION_CAPACITY,
         int maxCommandsPerTick = DEFAULT_MAX_COMMANDS_PER_TICK, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        byte mapId = GameMaps.FLAT)
+        byte mapId = GameMaps.FLAT, int teamDeathmatchTeamSize = ServerOptions.DEFAULT_TDM_TEAM_SIZE,
+        bool isTrainingRoom = false)
     {
         if (roomId < 1)
         {
@@ -89,11 +90,23 @@ public sealed partial class GameWorld
         {
             throw new ArgumentOutOfRangeException(nameof(maxCommandsPerTick));
         }
+        if (teamDeathmatchTeamSize is < 1 or > MatchState.MAX_TEAM_SIZE)
+        {
+            throw new ArgumentOutOfRangeException(nameof(teamDeathmatchTeamSize));
+        }
+        if (isTrainingRoom && mapId != GameMaps.TEAM_DEATHMATCH)
+        {
+            throw new ArgumentException("Training uses the team deathmatch arena.", nameof(mapId));
+        }
+
         RoomId = roomId;
+        _isTrainingRoom = isTrainingRoom;
+        _arenaTeamSize = isTrainingRoom ? MatchState.MAX_TEAM_SIZE : teamDeathmatchTeamSize;
         _maxCommandsPerTick = maxCommandsPerTick;
         _gravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
-        Commands = new WorldCommandQueue(admissionCapacity, timeProvider);
         MapId = mapId;
+        int capacity = IsArena ? Math.Min(admissionCapacity, 2 * _arenaTeamSize) : admissionCapacity;
+        Commands = new WorldCommandQueue(capacity, timeProvider, IsArena);
         if (mapId == GameMaps.FLAT)
         {
             Colliders = [new PlaneCollider(Vector3.Zero, FLOOR_SIDE_LENGTH_METERS, FLOOR_SIDE_LENGTH_METERS)];
@@ -104,11 +117,12 @@ public sealed partial class GameWorld
             Colliders = map.Colliders;
             MapChecksum = map.Checksum;
             _mapSpawns = map.Spawns;
+            _arenaSpawns = map.TeamSpawns;
         }
     }
 
     /// <summary>Creates a simulation from the room's static geometry and gravity. The caller owns and disposes it.</summary>
-    internal PlayerPhysicsSimulation CreatePhysicsSimulation() => new(Colliders, _gravityMetersPerSecondSquared);
+    internal PlayerPhysicsSimulation CreatePhysicsSimulation() => new(Colliders, _gravityMetersPerSecondSquared, usesArenaCylinder: IsArena);
 
     /// <summary>Returns a defensive copy of the player states published after the last completed update.</summary>
     public PlayerState[] GetPlayers() => Volatile.Read(ref _publishedPlayers).ToArray();
@@ -166,11 +180,10 @@ public sealed partial class GameWorld
                     }
                     long playerId = checked(_lastPlayerId + 1);
                     _physics ??= CreatePhysicsSimulation();
-                    Vector3 spawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? FindSpawnPosition() : FindSpawnPosition();
-                    if (IsSpawnBlockedByBarrier(spawn)) spawn = FindSpawnPosition();
-                    BodyHandle body = _physics.AddPlayer(spawn);
+                    WorldPlayer player = IsArena ? CreateArenaPlayer(admission, playerId) : CreatePlayer(admission, playerId);
+                    Vector3 spawn = player.State.Position;
                     admission.Movement.StartConnectionTimeout();
-                    _players.Add(admission, new WorldPlayer(body, new PlayerState(playerId, admission.Session.SessionId, spawn)));
+                    _players.Add(admission, player);
                     _lastPlayerId = playerId;
                     changed = true;
                     admission.Session.Send(PacketCodec.EncodeJoinAck(new JoinAck(RoomId, playerId, completedTick, spawn.X, spawn.Y, spawn.Z, MapId, MapChecksum)));
@@ -181,6 +194,14 @@ public sealed partial class GameWorld
                         if (leaving.State.IsAlive)
                         {
                             _physics!.RemovePlayer(leaving.Body);
+                        }
+                        if (IsArena)
+                        {
+                            _isArenaStateDirty = true;
+                            if (_players.Count == 0)
+                            {
+                                ResetArena();
+                            }
                         }
                         changed = true;
                     }
@@ -207,7 +228,14 @@ public sealed partial class GameWorld
                 admission.Session.CloseInactiveConnection();
             }
         }
-        TickBarriers();
+        if (IsArena)
+        {
+            TryStartArena();
+        }
+        else
+        {
+            TickBarriers();
+        }
         changed |= StepPhysics(deltaTimeSeconds, isTimingEnabled, ref stageTimes);
         if (isTimingEnabled)
         {
@@ -218,10 +246,15 @@ public sealed partial class GameWorld
             Volatile.Write(ref _publishedPlayers, _players.Values.Select(player => player.State).ToArray());
         }
 
+        if (IsArena)
+        {
+            PublishArenaUpdate(completedTick);
+        }
         _snapshotElapsedSeconds += deltaTimeSeconds;
-        if (_snapshotElapsedSeconds >= SNAPSHOT_INTERVAL_SECONDS)
+        if (_hasArenaRespawned || _snapshotElapsedSeconds >= SNAPSHOT_INTERVAL_SECONDS)
         {
             _snapshotElapsedSeconds %= SNAPSHOT_INTERVAL_SECONDS;
+            _hasArenaRespawned = false;
             if (_players.Count > 0)
             {
                 stageStarted = isTimingEnabled ? Stopwatch.GetTimestamp() : 0;
@@ -235,6 +268,16 @@ public sealed partial class GameWorld
 
         // Publish completion after simulation work; readers do not acquire ownership of world state.
         Interlocked.Exchange(ref _currentTick, completedTick);
+    }
+
+    private WorldPlayer CreatePlayer(WorldAdmission admission, long playerId)
+    {
+        Vector3 spawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? FindSpawnPosition() : FindSpawnPosition();
+        if (IsSpawnBlockedByBarrier(spawn))
+        {
+            spawn = FindSpawnPosition();
+        }
+        return new WorldPlayer(_physics!.AddPlayer(spawn), new PlayerState(playerId, admission.Session.SessionId, spawn));
     }
 
     /// <summary>
@@ -423,6 +466,12 @@ public sealed partial class GameWorld
                 continue;
             }
 
+            if (IsArena && _arenaPhase != MatchPhase.Playing)
+            {
+                _physics.SetHorizontalVelocity(player.Body, 0, 0);
+                ReplyToDiscardedInputs(admission);
+                continue;
+            }
             Vector3 direction = admission.Movement.GetDirection(out AimAngles? aim, out MovementButtons buttons, out Vector3? dash);
             player.Aim = aim;
             Vector3 velocity = GetMovementVelocity(player, direction, buttons, dash, deltaTimeSeconds);
@@ -443,9 +492,19 @@ public sealed partial class GameWorld
             {
                 continue;
             }
+            if (IsArena && _arenaPhase != MatchPhase.Playing)
+            {
+                ReplyToDiscardedInputs(admission);
+                continue;
+            }
             if (admission.Movement.TryTakeAction(out CameraRay? ray))
             {
-                if (ray.HasValue && IsSpawnProtected(player))
+                if (ray.HasValue && IsArena)
+                {
+                    ApplyArenaShot(admission.Session, player, player.Body, ray.Value, _currentTick + 1);
+                    changed |= _isArenaStateDirty;
+                }
+                else if (ray.HasValue && IsSpawnProtected(player))
                 {
                     admission.Session.Send(ActionCodec.EncodeResult("Raycast rejected: spawn protection"));
                 }
@@ -477,6 +536,12 @@ public sealed partial class GameWorld
 
             if (!player.State.IsAlive)
             {
+                if (IsArena)
+                {
+                    ReplyToDiscardedInputs(admission);
+                    changed |= TryRespawnArenaPlayer(player);
+                    continue;
+                }
                 int rejectedShots = admission.Movement.DiscardDeadInput();
                 for (int index = 0; index < rejectedShots; index++)
                 {
@@ -753,13 +818,14 @@ public sealed partial class GameWorld
         _stopped = true;
     }
 
-    private sealed class WorldPlayer(BodyHandle body, PlayerState state)
+    private sealed class WorldPlayer(BodyHandle body, PlayerState state, ArenaParticipant? arena = null)
     {
         private const int FULL_TURN_CENTIDEGREES = 36_000;
         private const int HALF_TURN_CENTIDEGREES = FULL_TURN_CENTIDEGREES / 2;
         private const int BACKWARD_THRESHOLD_CENTIDEGREES = 9_000;
         private const int MAX_HIP_TWIST_CENTIDEGREES = 7_500;
 
+        internal ArenaParticipant? Arena { get; } = arena;
         internal bool IsJumping { get; set; }
         internal bool HasReceivedBarrierRoster { get; set; }
         internal bool HasMovementIntent { get; set; }

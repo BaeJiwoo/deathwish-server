@@ -14,6 +14,9 @@ public sealed class GameServer
     private readonly IPEndPoint _endpoint;
     private readonly int _roomCount;
     private readonly int _tickRate;
+    private readonly int? _teamDeathmatchRoomId;
+    private readonly int _teamDeathmatchTeamSize;
+    private readonly int? _trainingRoomId;
     private readonly float _gravityMetersPerSecondSquared;
     private readonly IReadOnlyList<byte> _roomMaps;
     private readonly TimeProvider _timeProvider;
@@ -27,6 +30,9 @@ public sealed class GameServer
         _endpoint = new IPEndPoint(IPAddress.Parse(options.Address), options.Port);
         _roomCount = options.RoomCount;
         _tickRate = options.TickRate;
+        _teamDeathmatchRoomId = options.TeamDeathmatchRoomId;
+        _teamDeathmatchTeamSize = options.TeamDeathmatchTeamSize;
+        _trainingRoomId = options.TrainingRoomId;
         _gravityMetersPerSecondSquared = options.GravityMetersPerSecondSquared;
         _roomMaps = options.RoomMaps;
         _timeProvider = timeProvider;
@@ -38,7 +44,8 @@ public sealed class GameServer
 
         var sessions = new SessionManager();
         var rooms = new RoomManager(sessions, _roomCount, GameWorld.DEFAULT_ADMISSION_CAPACITY,
-            GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared, _roomMaps);
+            GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared, _roomMaps,
+            _teamDeathmatchRoomId, _teamDeathmatchTeamSize, _trainingRoomId);
         var worlds = rooms.GetWorlds();
         string? metricsPath = Environment.GetEnvironmentVariable("SERVER_METRICS_PATH");
         var worldLoop = new WorldLoop(worlds, _tickRate, _timeProvider, !string.IsNullOrWhiteSpace(metricsPath));

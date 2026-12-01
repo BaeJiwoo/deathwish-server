@@ -9,6 +9,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../integrations/Unity/SyncTestClient.cs" />
+    <Compile Include="../../integrations/Unity/SyncTestClient.TeamDeathmatch.cs" />
+    <Compile Include="../../integrations/Unity/TeamDeathmatchHud.cs" />
+    <Compile Include="../../integrations/Unity/ArenaWeaponVisual.cs" />
+    <Compile Include="../UnitySceneChecks/Editor/PhysicsLabRoomCheck.cs" />
     <Compile Include="../../integrations/Unity/SyncTestClient.Barriers.cs" />
     <Compile Include="../../integrations/Unity/BarrierWorldView.cs" />
     <Compile Include="../../integrations/Unity/RaycastFeedback.cs" />

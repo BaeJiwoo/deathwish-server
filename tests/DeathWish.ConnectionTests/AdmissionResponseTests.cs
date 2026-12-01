@@ -12,6 +12,7 @@ static class AdmissionResponseTests
         byte[] expected = Convert.FromHexString("00200500000001000000000000000200000000000000033F800000C00000003F000000");
         byte[] encoded = PacketCodec.EncodeJoinAck(new JoinAck(1, 2, 3, 1, -2, .5f));
         Require(encoded.SequenceEqual(expected), "JoinAck exact big-endian bytes");
+        VerifyMapIds(expected);
         for (int split = 0; split <= expected.Length; split++)
         {
             var reader = new PacketReader();
@@ -80,6 +81,31 @@ static class AdmissionResponseTests
         await CheckBlockedOutput(true);
         CheckLengthDecoder();
         Console.WriteLine("PASS JoinAck bytes, framing, validation, world ordering, output bounds and write timeout");
+    }
+
+    private static void VerifyMapIds(byte[] flat)
+    {
+        Require(PacketCodec.DecodeJoinAck(flat[3..]).MapId == GameMaps.FLAT, "Flat map ID is implicit");
+        const uint CHECKSUM = 0x12345678;
+        byte[] arena = PacketCodec.EncodeJoinAck(new JoinAck(1, 2, 3, 1, -2, .5f, GameMaps.TEAM_DEATHMATCH, CHECKSUM));
+        Require(arena[1] == 37 && arena.AsSpan(3, 32).SequenceEqual(flat.AsSpan(3)) &&
+            arena.AsSpan(35).SequenceEqual(new byte[] { 3, 0x12, 0x34, 0x56, 0x78 }),
+            "Team deathmatch uses map ID 3 with checksum");
+        Require(PacketCodec.DecodeJoinAck(arena[3..]) is { MapId: GameMaps.TEAM_DEATHMATCH, MapChecksum: CHECKSUM },
+            "Team deathmatch map round trip");
+
+        foreach (byte invalidMapId in new byte[] { 0, 4, 255 })
+        {
+            arena[35] = invalidMapId;
+            try
+            {
+                PacketCodec.DecodeJoinAck(arena[3..]);
+                throw new Exception("Invalid explicit map ID accepted");
+            }
+            catch (InvalidDataException)
+            {
+            }
+        }
     }
 
     private static void CheckLengthDecoder()

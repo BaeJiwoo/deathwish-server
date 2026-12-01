@@ -92,7 +92,7 @@ public readonly struct DamageTaken
 
 public static class ActionCodec
 {
-    private const int VECTOR_SIZE = 3 * sizeof(float);
+    internal const int VECTOR_SIZE = 3 * sizeof(float);
     private const int RAY_SIZE = 2 * VECTOR_SIZE;
     private const int RENDERED_RAY_SIZE = RAY_SIZE + 3 * sizeof(long);
 
@@ -197,7 +197,7 @@ public static class ActionCodec
         return frame;
     }
 
-    private static void WriteVector(Span<byte> bytes, Vector3 value)
+    internal static void WriteVector(Span<byte> bytes, Vector3 value)
     {
         WriteFloat(bytes, value.X);
         WriteFloat(bytes.Slice(sizeof(float)), value.Y);
@@ -207,7 +207,7 @@ public static class ActionCodec
     private static void WriteFloat(Span<byte> bytes, float value) =>
         BinaryPrimitives.WriteInt32BigEndian(bytes, BitConverter.SingleToInt32Bits(value));
 
-    private static Vector3 ReadVector(ReadOnlySpan<byte> bytes) =>
+    internal static Vector3 ReadVector(ReadOnlySpan<byte> bytes) =>
         new Vector3(ReadFloat(bytes), ReadFloat(bytes.Slice(sizeof(float))), ReadFloat(bytes.Slice(2 * sizeof(float))));
 
     private static float ReadFloat(ReadOnlySpan<byte> bytes) =>

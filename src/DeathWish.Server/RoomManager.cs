@@ -17,7 +17,8 @@ public sealed class RoomManager
 
     internal RoomManager(SessionManager sessions, int roomCount, int admissionCapacity, int maxCommandsPerTick,
         TimeProvider? timeProvider = null, float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        IReadOnlyList<byte>? roomMaps = null)
+        IReadOnlyList<byte>? roomMaps = null, int? teamDeathmatchRoomId = null,
+        int teamDeathmatchTeamSize = ServerOptions.DEFAULT_TDM_TEAM_SIZE, int? trainingRoomId = null)
     {
         ArgumentNullException.ThrowIfNull(sessions);
         if (roomCount < 1) throw new ArgumentOutOfRangeException(nameof(roomCount));
@@ -26,6 +27,7 @@ public sealed class RoomManager
             throw new ArgumentException("Expected one map per room.", nameof(roomMaps));
         }
 
+        ServerOptions.ValidateArenaRoomIds(roomCount, teamDeathmatchRoomId, trainingRoomId);
         _sessions = sessions;
         _rooms = new Dictionary<int, Room>(roomCount);
         for (int index = 0; index < roomCount; index++)
@@ -33,7 +35,13 @@ public sealed class RoomManager
             int roomId = index + 1;
             // Without an explicit layout, keep the test layout: flat rooms and PhysicsLab last.
             byte mapId = roomMaps?[index] ?? (roomId == roomCount ? GameMaps.PHYSICS_LAB : GameMaps.FLAT);
-            _rooms.Add(roomId, new Room(roomId, _sync, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId));
+            bool isTrainingRoom = roomId == trainingRoomId;
+            if (roomId == teamDeathmatchRoomId || isTrainingRoom)
+            {
+                mapId = GameMaps.TEAM_DEATHMATCH;
+            }
+            _rooms.Add(roomId, new Room(roomId, _sync, admissionCapacity, maxCommandsPerTick, timeProvider,
+                gravityMetersPerSecondSquared, mapId, teamDeathmatchTeamSize, isTrainingRoom));
         }
     }
 
@@ -51,8 +59,13 @@ public sealed class RoomManager
     public RoomJoinResult Join(Guid sessionId, int roomId)
         => Join(sessionId, roomId, SnapshotMode.Positions);
 
-    internal RoomJoinResult Join(Guid sessionId, int roomId, SnapshotMode mode)
+    internal RoomJoinResult Join(Guid sessionId, int roomId, SnapshotMode mode, string? nickname = null, bool receiveArenaShots = false)
     {
+        if (nickname is not null)
+        {
+            nickname = MatchCodec.NormalizeNickname(nickname);
+        }
+
         // Membership and room contents change together; disconnect cleanup uses the same lock.
         lock (_sync)
         {
@@ -64,7 +77,15 @@ public sealed class RoomManager
             if (!room.World.Commands.IsAccepting) return RoomJoinResult.WorldUnavailable;
             if (_membership.TryGetValue(sessionId, out var membership))
                 return membership.Room == room ? RoomJoinResult.Success : RoomJoinResult.AlreadyInAnotherRoom;
-            if (!room.World.Commands.TryEnqueueJoin(session, out var admission, mode))
+            if (!room.World.IsAcceptingMatchPlayers)
+            {
+                return RoomJoinResult.WorldUnavailable;
+            }
+            if (room.World.MapId == GameMaps.TEAM_DEATHMATCH && nickname is null)
+            {
+                return RoomJoinResult.NicknameRequired;
+            }
+            if (!room.World.Commands.TryEnqueueJoin(session, out var admission, mode, nickname, receiveArenaShots))
                 return RoomJoinResult.WorldUnavailable;
 
             room.Add(sessionId);
@@ -80,7 +101,14 @@ public sealed class RoomManager
         return GetActiveMailbox(sessionId)?.TrySetInput(input, aim) ?? false;
     }
 
-    internal MovementMailbox? GetActiveMailbox(Guid sessionId)
+    internal MovementMailbox? GetActiveMailbox(Guid sessionId) => GetActiveAdmission(sessionId)?.Movement;
+
+    internal void SubmitLatencyReply(Guid sessionId, long token)
+    {
+        GetActiveAdmission(sessionId)?.Latency?.RecordReply(token);
+    }
+
+    private WorldAdmission? GetActiveAdmission(Guid sessionId)
     {
         lock (_sync)
         {
@@ -90,7 +118,7 @@ public sealed class RoomManager
                 return null;
             }
 
-            return membership.Admission.Movement;
+            return membership.Admission;
         }
     }
 
