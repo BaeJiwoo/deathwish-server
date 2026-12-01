@@ -53,7 +53,8 @@ public enum SnapshotMode : byte
     AimedGaitWithShots = 4,
     Combat = 5,
     Locomotion = 6,
-    CombatFeedback = 7
+    CombatFeedback = 7,
+    ScoredCombat = 8
 }
 
 public readonly struct JoinRoomRequest

@@ -301,3 +301,7 @@ Implemented for review. Unity plays gunfire and footsteps and uses snapshot heal
 ## Five-second barrier
 
 Implemented for review on the dedicated feature branch. The authoritative room validates the placement request, simulates the temporary wall, includes it in current and rewound shot queries, and distributes the roster to subscribed clients. Unity uses Q to summon and V to switch shoulders. See the [wire specification](Protocol.md#summoned-barriers).
+
+## Atrium free-for-all practice
+
+The practice host opens room 2 for one player and nine bots. The server credits kills, deaths and assists and sends the player's totals to the Unity combat HUD. See the [practice notes](devlog/2026-12-02.md).

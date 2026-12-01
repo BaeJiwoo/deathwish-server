@@ -53,6 +53,8 @@ namespace DeathWish.Client
         private const double SNAPSHOT_BLEND_SECONDS = 0.1;
         private const int TIMEOUT_SECONDS = 5;
         private const int MAX_PORT = 65535;
+        private const int PRACTICE_PORT = 17781;
+        private const int PRACTICE_ROOM_ID = 2;
 
         [SerializeField] private InputField _hostInput = null;
         [SerializeField] private InputField _portInput = null;
@@ -138,10 +140,27 @@ namespace DeathWish.Client
         private DamageTaken? _nextDamage;
         private bool _hasFocus;
         private bool _isConfigured;
+        private bool _isPracticeLaunch;
         private int _generation;
 
         public byte LocalHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
         public event Action<byte> LocalHealthChanged;
+        public CombatScore LocalScore { get; private set; }
+        public event Action<CombatScore> LocalScoreChanged;
+
+        private void SetLocalScore(CombatScore score)
+        {
+            if (LocalScore.Kills == score.Kills && LocalScore.Deaths == score.Deaths && LocalScore.Assists == score.Assists)
+            {
+                return;
+            }
+            LocalScore = score;
+            LocalScoreChanged?.Invoke(score);
+            if (_isPracticeLaunch && _playerId != 0)
+            {
+                Debug.Log($"FFA score | K {score.Kills} D {score.Deaths} A {score.Assists}");
+            }
+        }
 
         private void SetLocalHealth(byte health)
         {
@@ -214,6 +233,18 @@ namespace DeathWish.Client
             RefreshView();
         }
 
+        private void Start()
+        {
+            _isPracticeLaunch = Array.IndexOf(Environment.GetCommandLineArgs(), "-practice-ffa") >= 0;
+            if (_isConfigured && _isPracticeLaunch)
+            {
+                _hostInput.text = "127.0.0.1";
+                _portInput.text = PRACTICE_PORT.ToString(CultureInfo.InvariantCulture);
+                _roomInput.text = PRACTICE_ROOM_ID.ToString(CultureInfo.InvariantCulture);
+                Connect();
+            }
+        }
+
         /// <summary>Called by the scene's Connect button on Unity's main thread.</summary>
         public void Connect()
         {
@@ -250,7 +281,9 @@ namespace DeathWish.Client
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     await client.ConnectAsync(host, port, timeout.Token);
-                    JoinRoomResponse response = await client.JoinCombatFeedbackRoomAsync(room, timeout.Token);
+                    JoinRoomResponse response = port == PRACTICE_PORT && room == PRACTICE_ROOM_ID
+                        ? await client.JoinScoredCombatRoomAsync(room, timeout.Token)
+                        : await client.JoinCombatFeedbackRoomAsync(room, timeout.Token);
                     if (response.Result != RoomJoinResult.Success)
                     {
                         throw new InvalidOperationException("Join failed: " + response.Result);
@@ -274,6 +307,10 @@ namespace DeathWish.Client
                     _positions[_playerId] = new Vector3(ack.X, ack.Y, ack.Z);
                     _status = "Connected | " + (ack.MapId == GameMaps.FLAT ? "Flat map" : GameMaps.GetDisplayName(ack.MapId)) +
                         (isMapCurrent ? string.Empty : " | Map differs from the server; rerun Install.ps1");
+                    if (_isPracticeLaunch)
+                    {
+                        Debug.Log($"FFA joined | room {room} | player {_playerId} | {GameMaps.GetDisplayName(ack.MapId)}");
+                    }
                 }
             }
             catch (Exception error)
@@ -319,6 +356,7 @@ namespace DeathWish.Client
                 ReleaseInput();
             }
             ReadSnapshot(Time.unscaledTimeAsDouble);
+            SetLocalScore(_client.LatestCombatScore);
             ReadDamageEvents(Time.unscaledTime);
             bool canControl = LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
             if (canControl)
@@ -1414,6 +1452,7 @@ namespace DeathWish.Client
             _nextDamage = null;
             _damageScreen?.Clear();
             SetLocalHealth(GaitPlayer.MAX_HEALTH);
+            SetLocalScore(default);
             _latestRayResult = string.Empty;
             _sentShots.Clear();
             _pendingVisualShots.Clear();

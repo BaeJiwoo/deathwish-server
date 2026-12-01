@@ -43,7 +43,18 @@ public static class ServerOptionsLoader
             throw new ArgumentException("SERVER_GRAVITY_METERS_PER_SECOND_SQUARED must be a nonnegative finite number.");
         }
 
-        return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared, roomMaps);
+        string? practiceText = ResolveOptional("DEATHWISH_PRACTICE_ROOM");
+        int? practiceRoomId = null;
+        if (!string.IsNullOrWhiteSpace(practiceText))
+        {
+            if (!int.TryParse(practiceText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int roomId) ||
+                roomId < 1 || roomId > roomCount)
+            {
+                throw new ArgumentException("DEATHWISH_PRACTICE_ROOM must be a configured room number.");
+            }
+            practiceRoomId = roomId;
+        }
+        return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared, roomMaps, practiceRoomId);
     }
 
     /// <summary>Parses a comma-separated map list such as "Atrium, Flat, PhysicsLab"; blank means the default layout.</summary>

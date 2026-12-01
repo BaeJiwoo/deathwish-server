@@ -34,8 +34,9 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 22 | CombatWorldSnapshot | Server to mode 5 client | Aimed gait, health and life number for every roster entry |
 | 23 | RenderedCameraRay | Client to server | 48 bytes. Same 24-byte camera geometry as message 9, then three big-endian signed int64 simulation times in microseconds: first snapshot, second snapshot, rendered time |
 | 24 | LocomotionInput | Client to server | 17 bytes. AimedMoveInput followed by one movement button byte |
-| 25 | LocomotionWorldSnapshot | Server to mode 6 or 7 client | CombatWorldSnapshot layout with movement mode in the gait state byte |
-| 26 | DamageTaken | Server to the hit player in mode 7 | Victim life (uint32) and world yaw toward the shooter (int16 centidegrees), both big-endian |
+| 25 | LocomotionWorldSnapshot | Server to mode 6, 7 or 8 client | CombatWorldSnapshot layout with movement mode in the gait state byte |
+| 26 | DamageTaken | Server to the hit player in mode 7 or 8 | Victim life (uint32) and world yaw toward the shooter (int16 centidegrees), both big-endian |
+| 30 | CombatScore | Server to the scored player in mode 8 | Three big-endian int32 totals: kills, deaths and assists |
 
 The server processes one queued action per player per fixed tick in arrival order. A grounded jump applies an upward impulse targeting a 1.8 m rise under positive room gravity. The server casts up to 100 m from the authoritative foot position plus camera offset (maximum 8 m), excluding the requesting body.
 
@@ -156,15 +157,21 @@ An admitted client can send type 19 in any snapshot mode. Types 6, 19 and 24 sha
 
 ### Locomotion
 
-Mode 6 uses `JoinLocomotionRoomAsync`. Unity uses `JoinCombatFeedbackRoomAsync` for mode 7, which carries the same locomotion snapshots. Each type 24 input includes the sequence, direction and aim from type 19. Byte 16 contains held sprint (bit 0), held crouch (bit 1) and a single dash press (bit 2). All other bits must be zero. The mailbox preserves the first pending dash direction until the world consumes it, even if a later movement sample arrives first. A press with zero movement uses the sampled aim yaw. Held input and unconsumed presses expire after 250 ms.
+Mode 6 uses `JoinLocomotionRoomAsync`. Use `JoinCombatFeedbackRoomAsync` for mode 7, which carries the same locomotion snapshots. Each type 24 input includes the sequence, direction and aim from type 19. Byte 16 contains held sprint (bit 0), held crouch (bit 1) and a single dash press (bit 2). All other bits must be zero. The mailbox preserves the first pending dash direction until the world consumes it, even if a later movement sample arrives first. A press with zero movement uses the sampled aim yaw. Held input and unconsumed presses expire after 250 ms.
 
 Type 25 retains the combat layout and the same payload size, `22 + 36 × player count`. At offset 2 in each gait record, bit 0 reports actual movement and bits 1–2 encode walk (0), sprint (1), crouch (2) or dash (3). Bits 3–7 must be zero. A stationary crouched player therefore has state byte 4. Modes 0–5 keep their existing snapshot formats and can share a room with mode 6 clients.
 
+### Personal combat score
+
+Mode 8 (`JoinScoredCombatRoomAsync`) provides mode 7 locomotion and combat feedback plus the player's personal K/D/A. The server sends message 30 immediately after the admission acknowledgement and on every change. The three nonnegative totals start at zero for each new admission and persist across respawns.
+
+The final damaging shooter earns one kill and the victim one death. Each other participant still in the room who damaged this victim during the last five seconds of its current life earns one assist. The server measures this window in simulation time. A protected hit, a miss, or damage from a previous life gives no credit.
+
 ### Shot feedback
 
-A confirmed player hit also produces one private message 26 when the victim uses mode 7 and the incoming direction has a horizontal component. The yaw points from the victim toward the shooter, using their positions at the same time as hit detection. If their horizontal positions coincide, the server uses the reverse shot direction. A purely vertical shot at that same horizontal position still deals damage. The receiver matches the life number against its own health record, then subtracts the current camera yaw each rendered frame to place the indicator. Health values still arrive in snapshots.
+A confirmed player hit also produces one private message 26 when the victim uses mode 7 or 8 and the incoming direction has a horizontal component. The yaw points from the victim toward the shooter, using their positions at the same time as hit detection. If their horizontal positions coincide, the server uses the reverse shot direction. A purely vertical shot at that same horizontal position still deals damage. The receiver matches the life number against its own health record, then subtracts the current camera yaw each rendered frame to place the indicator. Health values still arrive in snapshots.
 
-On each accepted camera ray (message 9 or 23), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other player in modes 4 through 7 already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
+On each accepted camera ray (message 9 or 23), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other player in modes 4 through 8 already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
 
 The shooter captures the camera ray and visible muzzle before applying its local recoil. Observers use the event to animate the shooter's upper body and rifle. The server owns raycasts throughout.
 

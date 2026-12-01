@@ -15,6 +15,7 @@ public sealed class ServerOptions
     public int Port { get; }
     public int RoomCount { get; }
     public int TickRate { get; }
+    public int? PracticeRoomId { get; }
     public float GravityMetersPerSecondSquared { get; }
 
     /// <summary>Map ID of each room in order, starting with room 1.</summary>
@@ -24,12 +25,16 @@ public sealed class ServerOptions
     public ServerOptions(string address = DefaultAddress, int port = DefaultPort,
         int roomCount = DefaultRoomCount, int tickRate = DefaultTickRate,
         float gravityMetersPerSecondSquared = DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        IReadOnlyList<byte>? roomMaps = null)
+        IReadOnlyList<byte>? roomMaps = null, int? practiceRoomId = null)
     {
         if (!IPAddress.TryParse(address, out _)) throw new ArgumentException("Expected an IP address.", nameof(address));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (roomCount < 1) throw new ArgumentOutOfRangeException(nameof(roomCount));
         if (tickRate < 1) throw new ArgumentOutOfRangeException(nameof(tickRate));
+        if (practiceRoomId.HasValue && (practiceRoomId < 1 || practiceRoomId > roomCount))
+        {
+            throw new ArgumentOutOfRangeException(nameof(practiceRoomId), "Practice room must be a configured room.");
+        }
 
         if (!float.IsFinite(gravityMetersPerSecondSquared) || gravityMetersPerSecondSquared < 0)
         {
@@ -44,6 +49,7 @@ public sealed class ServerOptions
         Port = port;
         RoomCount = roomCount;
         TickRate = tickRate;
+        PracticeRoomId = practiceRoomId;
         GravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
         RoomMaps = Array.AsReadOnly(maps);
     }

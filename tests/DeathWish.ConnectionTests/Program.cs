@@ -42,6 +42,13 @@ if (args.Length == 3 && args[0] == "--moving-aim")
     return 0;
 }
 
+if (args.Length == 1 && args[0] == "--practice-room")
+{
+    PracticeRoomTests.Run();
+    AnimationWorldTests.VerifyCombatScores();
+    return 0;
+}
+
 ServerOptionsTests.Run();
 GravityTests.Run();
 PrimitiveTests.Run();
@@ -50,6 +57,8 @@ PhysicsLabTests.Run();
 PhysicsLabTraversalTests.Run();
 MapResourceTests.Run();
 AtriumTraversalTests.Run();
+PracticeRoomTests.Run();
+AnimationWorldTests.VerifyCombatScores();
 AnimationRigTests.Run();
 AnimationProtocolTests.Run();
 AnimationWorldTests.Run();

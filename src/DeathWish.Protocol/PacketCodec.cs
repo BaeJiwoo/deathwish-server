@@ -29,7 +29,8 @@ public enum MessageType : byte
     RenderedCameraRay = 23,
     LocomotionInput = 24,
     LocomotionWorldSnapshot = 25,
-    DamageTaken = 26
+    DamageTaken = 26,
+    CombatScore = 30
 }
 
 public static class PacketCodec
@@ -131,7 +132,7 @@ public static class PacketCodec
     public static byte[] EncodeJoinRoomRequest(JoinRoomRequest request)
     {
         ValidateRoomId(request.RoomId);
-        if (request.Mode > SnapshotMode.CombatFeedback)
+        if (request.Mode > SnapshotMode.ScoredCombat)
         {
             throw new InvalidDataException("Unknown snapshot mode.");
         }
@@ -157,7 +158,7 @@ public static class PacketCodec
         if (payload.Length == JOIN_ROOM_ID_SIZE + 1)
         {
             mode = (SnapshotMode)payload[JOIN_ROOM_ID_SIZE];
-            if (mode < SnapshotMode.BonePoses || mode > SnapshotMode.CombatFeedback)
+            if (mode < SnapshotMode.BonePoses || mode > SnapshotMode.ScoredCombat)
             {
                 throw new InvalidDataException("Unknown snapshot mode.");
             }
@@ -291,7 +292,7 @@ public static class PacketCodec
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
             type != MessageType.CombatWorldSnapshot && type != MessageType.LocomotionInput && type != MessageType.LocomotionWorldSnapshot &&
-            type != MessageType.DamageTaken)
+            type != MessageType.DamageTaken && type != MessageType.CombatScore)
             throw new InvalidDataException("Unknown message type.");
     }
 }

@@ -6,13 +6,20 @@ static class ServerOptionsTests
     public static void Run()
     {
         const string GRAVITY_KEY = "SERVER_GRAVITY_METERS_PER_SECOND_SQUARED";
-        string[] keys = { "SERVER_ADDRESS", "SERVER_PORT", "SERVER_ROOM_COUNT", "SERVER_ROOM_MAPS", "SERVER_TICK_RATE", GRAVITY_KEY };
+        const string PRACTICE_KEY = "DEATHWISH_PRACTICE_ROOM";
+        string[] keys = { "SERVER_ADDRESS", "SERVER_PORT", "SERVER_ROOM_COUNT", "SERVER_ROOM_MAPS", "SERVER_TICK_RATE", GRAVITY_KEY, PRACTICE_KEY };
         var previous = keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
         string path = Path.Combine(Path.GetTempPath(), $"deathwish-options-{Guid.NewGuid():N}.env");
         try
         {
             foreach (string key in keys) Environment.SetEnvironmentVariable(key, null);
             ServerOptions defaults = ServerOptionsLoader.Load(Array.Empty<string>(), path);
+            Require(defaults.PracticeRoomId is null, "Normal startup leaves all rooms empty");
+            Environment.SetEnvironmentVariable(PRACTICE_KEY, "2");
+            Require(ServerOptionsLoader.Load([], path).PracticeRoomId == 2, "Practice selects a configured room");
+            Environment.SetEnvironmentVariable(PRACTICE_KEY, "3");
+            Reject<ArgumentException>(() => ServerOptionsLoader.Load([], path));
+            Environment.SetEnvironmentVariable(PRACTICE_KEY, null);
             Require(defaults.GravityMetersPerSecondSquared == 9.81f, "Default gravity magnitude");
             File.WriteAllText(path, $"{GRAVITY_KEY}=1.25");
             Require(ServerOptionsLoader.Load([], path).GravityMetersPerSecondSquared == 1.25f, "Gravity from file");

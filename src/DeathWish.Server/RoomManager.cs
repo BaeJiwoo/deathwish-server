@@ -53,23 +53,48 @@ public sealed class RoomManager
 
     internal RoomJoinResult Join(Guid sessionId, int roomId, SnapshotMode mode)
     {
+        if (!_sessions.TryGetSession(sessionId, out var session))
+        {
+            return RoomJoinResult.SessionUnavailable;
+        }
+        return Join(session, roomId, mode);
+    }
+
+    private RoomJoinResult Join(IWorldSession session, int roomId, SnapshotMode mode)
+    {
         // Membership and room contents change together; disconnect cleanup uses the same lock.
         lock (_sync)
         {
-            if (!_sessions.TryGetSession(sessionId, out var session) || session.IsDisconnected)
+            if (session.IsDisconnected)
                 return RoomJoinResult.SessionUnavailable;
             if (!_accepting) return RoomJoinResult.WorldUnavailable;
             if (!_rooms.TryGetValue(roomId, out var room))
                 return RoomJoinResult.RoomNotFound;
             if (!room.World.Commands.IsAccepting) return RoomJoinResult.WorldUnavailable;
-            if (_membership.TryGetValue(sessionId, out var membership))
+            if (_membership.TryGetValue(session.SessionId, out var membership))
                 return membership.Room == room ? RoomJoinResult.Success : RoomJoinResult.AlreadyInAnotherRoom;
             if (!room.World.Commands.TryEnqueueJoin(session, out var admission, mode))
                 return RoomJoinResult.WorldUnavailable;
 
-            room.Add(sessionId);
-            _membership.Add(sessionId, new Membership(room, admission));
+            room.Add(session.SessionId);
+            _membership.Add(session.SessionId, new Membership(room, admission));
             return RoomJoinResult.Success;
+        }
+    }
+
+    /// <summary>Adds the practice roster during server startup, before the world loop or listener starts.</summary>
+    internal void StartPractice(int roomId, int? seed = null)
+    {
+        var match = new PracticeMatch();
+        for (int index = 0; index < PracticeBrain.Count; index++)
+        {
+            var bot = new PracticeSession(new PracticeBrain(index, seed + index), match);
+            RoomJoinResult result = Join(bot, roomId, SnapshotMode.Locomotion);
+            if (result != RoomJoinResult.Success)
+            {
+                throw new InvalidOperationException($"Cannot admit practice bot to room {roomId}: {result}.");
+            }
+            bot.Movement = _membership[bot.SessionId].Admission.Movement;
         }
     }
 

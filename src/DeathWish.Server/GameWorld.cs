@@ -9,6 +9,7 @@ namespace DeathWish.Server;
 
 public sealed partial class GameWorld
 {
+    private const long ASSIST_WINDOW_MICROSECONDS = 5_000_000;
     private const int SHOT_DAMAGE = 25;
     private const long RESPAWN_DELAY_MICROSECONDS = 5_000_000;
     // After a respawn the player neither takes damage nor fires for this long.
@@ -170,10 +171,12 @@ public sealed partial class GameWorld
                     if (IsSpawnBlockedByBarrier(spawn)) spawn = FindSpawnPosition();
                     BodyHandle body = _physics.AddPlayer(spawn);
                     admission.Movement.StartConnectionTimeout();
-                    _players.Add(admission, new WorldPlayer(body, new PlayerState(playerId, admission.Session.SessionId, spawn)));
+                    var joined = new WorldPlayer(body, new PlayerState(playerId, admission.Session.SessionId, spawn));
+                    _players.Add(admission, joined);
                     _lastPlayerId = playerId;
                     changed = true;
                     admission.Session.Send(PacketCodec.EncodeJoinAck(new JoinAck(RoomId, playerId, completedTick, spawn.X, spawn.Y, spawn.Z, MapId, MapChecksum)));
+                    SendCombatScore(admission, joined);
                     break;
                 case WorldCommandType.Leave:
                     if (_players.Remove(admission, out WorldPlayer? leaving))
@@ -201,7 +204,7 @@ public sealed partial class GameWorld
         _simulationTimeSeconds += deltaTimeSeconds;
         foreach (WorldAdmission admission in _players.Keys)
         {
-            if (admission.Mode == SnapshotMode.CombatFeedback && !admission.IsDeparted &&
+            if (admission.Mode is (SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) && !admission.IsDeparted &&
                 !admission.Session.IsDisconnected && admission.Movement.HasConnectionTimedOut())
             {
                 admission.Session.CloseInactiveConnection();
@@ -360,7 +363,7 @@ public sealed partial class GameWorld
             {
                 byte[] frame = admission.Mode switch
                 {
-                    SnapshotMode.Locomotion or SnapshotMode.CombatFeedback => locomotionFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Locomotion),
+                    SnapshotMode.Locomotion or SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat => locomotionFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Locomotion),
                     SnapshotMode.Combat => combatFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Combat),
                     SnapshotMode.Gait => gaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Gait),
                     SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => aimedGaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.AimedGait),
@@ -560,7 +563,7 @@ public sealed partial class GameWorld
 
     private bool ResolveShot(WorldAdmission firingAdmission, WorldPlayer shooter, CameraRay ray)
     {
-        ClientSession session = firingAdmission.Session;
+        IWorldSession session = firingAdmission.Session;
         Vector3 shooterFeet = shooter.State.Position;
         ShotPoseSample? historicalShooter = null;
         if (ray.ViewTime is ShotViewTime time)
@@ -650,10 +653,10 @@ public sealed partial class GameWorld
                 Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={target.State.PlayerId} zone=Protected");
                 target = null;
             }
-            else if (target != null)
+            else if (target != null && targetAdmission != null)
             {
-                ApplyShotDamage(target);
-                if (targetAdmission?.Mode == SnapshotMode.CombatFeedback &&
+                ApplyShotDamage(firingAdmission, shooter, targetAdmission, target);
+                if (targetAdmission.Mode is (SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) &&
                     TryGetIncomingYaw(shooterFeet - targetFeet, ray.Direction, out short incomingYaw))
                 {
                     targetAdmission.Session.Send(ActionCodec.EncodeDamageTaken(new DamageTaken(target.State.Life, incomingYaw)));
@@ -689,11 +692,38 @@ public sealed partial class GameWorld
 
     private bool IsSpawnProtected(WorldPlayer player) => SimulationTimeMicroseconds < player.ProtectedUntilMicroseconds;
 
-    private void ApplyShotDamage(WorldPlayer target)
+    private static void SendCombatScore(WorldAdmission admission, WorldPlayer player)
+    {
+        if (admission.Mode == SnapshotMode.ScoredCombat)
+        {
+            admission.Session.Send(CombatScoreCodec.Encode(new CombatScore(player.Kills, player.Deaths, player.Assists)));
+        }
+    }
+
+    private void ApplyShotDamage(WorldAdmission firingAdmission, WorldPlayer shooter, WorldAdmission targetAdmission, WorldPlayer target)
     {
         target.State = target.State with { Health = (byte)Math.Max(0, target.State.Health - SHOT_DAMAGE) };
-        if (!target.State.IsAlive)
+        if (target.State.IsAlive)
         {
+            target.LastDamageByPlayerId[shooter.State.PlayerId] = SimulationTimeMicroseconds;
+        }
+        else
+        {
+            shooter.Kills++;
+            target.Deaths++;
+            SendCombatScore(firingAdmission, shooter);
+            SendCombatScore(targetAdmission, target);
+            foreach ((WorldAdmission admission, WorldPlayer contributor) in _players)
+            {
+                if (contributor != shooter && !admission.IsDeparted && !admission.Session.IsDisconnected &&
+                    target.LastDamageByPlayerId.TryGetValue(contributor.State.PlayerId, out long lastDamage) &&
+                    SimulationTimeMicroseconds - lastDamage <= ASSIST_WINDOW_MICROSECONDS)
+                {
+                    contributor.Assists++;
+                    SendCombatScore(admission, contributor);
+                }
+            }
+            target.LastDamageByPlayerId.Clear();
             target.ShotHistory.Clear();
             _physics!.RemovePlayer(target.Body);
             target.RespawnAtMicroseconds = SimulationTimeMicroseconds + RESPAWN_DELAY_MICROSECONDS;
@@ -730,7 +760,7 @@ public sealed partial class GameWorld
         byte[]? frame = null;
         foreach (WorldAdmission observer in _players.Keys)
         {
-            if (observer != shooter && observer.Mode is (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat or SnapshotMode.Locomotion or SnapshotMode.CombatFeedback) &&
+            if (observer != shooter && observer.Mode is (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat or SnapshotMode.Locomotion or SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) &&
                 !observer.IsDeparted && !observer.Session.IsDisconnected)
             {
                 // The shooter already predicted the animation. Remote shots use the reliable FIFO, not the snapshot slot.
@@ -759,6 +789,11 @@ public sealed partial class GameWorld
         private const int HALF_TURN_CENTIDEGREES = FULL_TURN_CENTIDEGREES / 2;
         private const int BACKWARD_THRESHOLD_CENTIDEGREES = 9_000;
         private const int MAX_HIP_TWIST_CENTIDEGREES = 7_500;
+
+        internal int Kills { get; set; }
+        internal int Deaths { get; set; }
+        internal int Assists { get; set; }
+        internal Dictionary<long, long> LastDamageByPlayerId { get; } = new();
 
         internal bool IsJumping { get; set; }
         internal bool HasReceivedBarrierRoster { get; set; }

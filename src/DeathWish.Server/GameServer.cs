@@ -14,6 +14,7 @@ public sealed class GameServer
     private readonly IPEndPoint _endpoint;
     private readonly int _roomCount;
     private readonly int _tickRate;
+    private readonly int? _practiceRoomId;
     private readonly float _gravityMetersPerSecondSquared;
     private readonly IReadOnlyList<byte> _roomMaps;
     private readonly TimeProvider _timeProvider;
@@ -27,18 +28,26 @@ public sealed class GameServer
         _endpoint = new IPEndPoint(IPAddress.Parse(options.Address), options.Port);
         _roomCount = options.RoomCount;
         _tickRate = options.TickRate;
+        _practiceRoomId = options.PracticeRoomId;
         _gravityMetersPerSecondSquared = options.GravityMetersPerSecondSquared;
         _roomMaps = options.RoomMaps;
         _timeProvider = timeProvider;
     }
 
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public Task RunAsync(CancellationToken cancellationToken) => RunAsync(cancellationToken, null);
+
+    /// <summary>Notifies the caller after the listener and world loop start. UI hosts must marshal the callback to their UI thread.</summary>
+    public async Task RunAsync(CancellationToken cancellationToken, Action? onListening)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var sessions = new SessionManager();
         var rooms = new RoomManager(sessions, _roomCount, GameWorld.DEFAULT_ADMISSION_CAPACITY,
             GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared, _roomMaps);
+        if (_practiceRoomId is int practiceRoomId)
+        {
+            rooms.StartPractice(practiceRoomId);
+        }
         var worlds = rooms.GetWorlds();
         string? metricsPath = Environment.GetEnvironmentVariable("SERVER_METRICS_PATH");
         var worldLoop = new WorldLoop(worlds, _tickRate, _timeProvider, !string.IsNullOrWhiteSpace(metricsPath));
@@ -74,6 +83,7 @@ public sealed class GameServer
             // The loop owns simulation work independently of DotNetty's event loops.
             worldTask = Task.Run(() => worldLoop.RunAsync(loopCancellation.Token));
             Console.WriteLine($"Listening on {listener.LocalAddress}. Rooms: {_roomCount} ({DescribeRooms()}). Tick rate: {_tickRate} Hz. Press Ctrl+C to stop.");
+            onListening?.Invoke();
             await Task.WhenAny(worldTask, performanceTask ?? Task.Delay(Timeout.Infinite, loopCancellation.Token));
         }
         catch (Exception exception)

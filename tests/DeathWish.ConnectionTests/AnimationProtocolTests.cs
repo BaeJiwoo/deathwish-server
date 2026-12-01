@@ -260,8 +260,8 @@ internal static class AnimationProtocolTests
         Require(join.SequenceEqual(Convert.FromHexString("0005030000000107")) &&
             PacketCodec.DecodeJoinRoomRequest(join[PacketCodec.HEADER_SIZE..]).Mode == SnapshotMode.CombatFeedback,
             "Mode 7 opts into directional damage feedback");
-        join[^1] = 8;
-        RequireInvalid(() => PacketCodec.DecodeJoinRoomRequest(join[PacketCodec.HEADER_SIZE..]), "Reserved snapshot mode 8");
+        join[^1] = 9;
+        RequireInvalid(() => PacketCodec.DecodeJoinRoomRequest(join[PacketCodec.HEADER_SIZE..]), "Reserved snapshot mode 9");
 
         var damage = new DamageTaken(0x01020304, -18_000);
         byte[] frame = ActionCodec.EncodeDamageTaken(damage);

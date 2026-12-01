@@ -6,11 +6,11 @@ internal enum WorldCommandType { Join, Leave }
 
 internal readonly record struct WorldCommand(WorldCommandType Type, WorldAdmission Admission);
 
-internal sealed class WorldAdmission(ClientSession session, TimeProvider? timeProvider = null, SnapshotMode mode = SnapshotMode.Positions)
+internal sealed class WorldAdmission(IWorldSession session, TimeProvider? timeProvider = null, SnapshotMode mode = SnapshotMode.Positions)
 {
     private int _departed;
 
-    internal ClientSession Session { get; } = session;
+    internal IWorldSession Session { get; } = session;
     internal MovementMailbox Movement { get; } = new(timeProvider ?? TimeProvider.System);
     internal SnapshotMode Mode { get; } = mode;
     internal bool IsDeparted => Volatile.Read(ref _departed) != 0;

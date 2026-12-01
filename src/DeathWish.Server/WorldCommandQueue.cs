@@ -24,7 +24,7 @@ internal sealed class WorldCommandQueue
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    internal bool TryEnqueueJoin(ClientSession session, [NotNullWhen(true)] out WorldAdmission? admission,
+    internal bool TryEnqueueJoin(IWorldSession session, [NotNullWhen(true)] out WorldAdmission? admission,
         SnapshotMode mode = SnapshotMode.Positions)
     {
         ArgumentNullException.ThrowIfNull(session);

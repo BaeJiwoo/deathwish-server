@@ -4,7 +4,7 @@ using DeathWish.Protocol;
 
 namespace DeathWish.Server;
 
-public sealed class ClientSession
+public sealed class ClientSession : IWorldSession
 {
     internal const int MAX_PENDING_FRAMES = 64;
     internal const int MAX_PENDING_BYTES = 256 * 1024;
@@ -38,6 +38,10 @@ public sealed class ClientSession
         ArgumentNullException.ThrowIfNull(channel);
         Channel = channel;
     }
+
+    bool IWorldSession.Send(byte[] frame) => Send(frame);
+    bool IWorldSession.SendSnapshot(byte[] frame) => SendSnapshot(frame);
+    void IWorldSession.CloseInactiveConnection() => CloseInactiveConnection();
 
     internal void ReplyToJoin(RoomManager rooms, JoinRoomRequest request)
     {

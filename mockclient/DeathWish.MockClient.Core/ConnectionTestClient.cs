@@ -25,6 +25,14 @@ public sealed class ConnectionTestClient : IDisposable
     private int? _acceptedRoom;
     private JoinRoomRequest? _requestedJoin;
     private SnapshotMode _snapshotMode;
+    private CombatScore _latestCombatScore;
+
+    /// <summary>Returns the server's totals for this admission, or zero before admission and after disconnect.</summary>
+    public CombatScore LatestCombatScore
+    {
+        get { lock (_sync) { return _latestCombatScore; } }
+    }
+
     private bool _isSendingInput;
     private bool _acceptsBarrierRoster;
     private IReadOnlyList<BarrierState> _latestBarriers = Array.Empty<BarrierState>();
@@ -233,6 +241,10 @@ public sealed class ConnectionTestClient : IDisposable
     public Task<JoinRoomResponse> JoinCombatFeedbackRoomAsync(int roomId, CancellationToken cancellationToken) =>
         JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.CombatFeedback), cancellationToken);
 
+    /// <summary>Requests combat feedback and this player's authoritative kill, death and assist totals.</summary>
+    public Task<JoinRoomResponse> JoinScoredCombatRoomAsync(int roomId, CancellationToken cancellationToken) =>
+        JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.ScoredCombat), cancellationToken);
+
     private Task<JoinRoomResponse> JoinAsync(JoinRoomRequest request, CancellationToken cancellationToken)
     {
         byte[] payload = PacketCodec.EncodeJoinRoomRequest(request);
@@ -377,9 +389,18 @@ public sealed class ConnectionTestClient : IDisposable
                             _latestBarriers = BarrierCodec.DecodeRoster(payload);
                             return;
                         }
+                        if (type == MessageType.CombatScore)
+                        {
+                            if (_snapshotMode != SnapshotMode.ScoredCombat || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            {
+                                throw new InvalidDataException("Unexpected combat score.");
+                            }
+                            _latestCombatScore = CombatScoreCodec.Decode(payload);
+                            return;
+                        }
                         if (type == MessageType.DamageTaken)
                         {
-                            if (_snapshotMode != SnapshotMode.CombatFeedback || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            if (_snapshotMode is not (SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) || _admission.Task.Status != TaskStatus.RanToCompletion)
                             {
                                 throw new InvalidDataException("Unexpected damage event before admission or for this connection mode.");
                             }
@@ -393,7 +414,7 @@ public sealed class ConnectionTestClient : IDisposable
                         }
                         if (type == MessageType.ShotFired)
                         {
-                            if (_snapshotMode is not (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat or SnapshotMode.Locomotion or SnapshotMode.CombatFeedback) || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            if (_snapshotMode is not (SnapshotMode.AimedGaitWithShots or SnapshotMode.Combat or SnapshotMode.Locomotion or SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) || _admission.Task.Status != TaskStatus.RanToCompletion)
                             {
                                 throw new InvalidDataException("Unexpected shot event before admission or for this connection mode.");
                             }
@@ -466,7 +487,7 @@ public sealed class ConnectionTestClient : IDisposable
     {
         MessageType expected = _snapshotMode switch
         {
-            SnapshotMode.Locomotion or SnapshotMode.CombatFeedback => MessageType.LocomotionWorldSnapshot,
+            SnapshotMode.Locomotion or SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat => MessageType.LocomotionWorldSnapshot,
             SnapshotMode.Combat => MessageType.CombatWorldSnapshot,
             SnapshotMode.Gait => MessageType.GaitWorldSnapshot,
             SnapshotMode.AimedGait or SnapshotMode.AimedGaitWithShots => MessageType.AimedGaitWorldSnapshot,
@@ -525,6 +546,7 @@ public sealed class ConnectionTestClient : IDisposable
         {
             if (_closed) return;
             _closed = true;
+            _latestCombatScore = default;
             _latestBarriers = Array.Empty<BarrierState>();
             _disconnectError = error;
             _shots.Clear();
