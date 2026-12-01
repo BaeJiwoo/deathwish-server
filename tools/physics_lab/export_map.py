@@ -15,15 +15,6 @@ import bpy
 from mathutils import Vector
 
 
-TEAM_DEATHMATCH_MAP_ID = 3
-SPAWNS_PER_TEAM = 5
-
-
-def to_map_axes(vector, scale=1):
-    x, y, z = vector
-    return [value * scale or 0.0 for value in (x, z, y)]
-
-
 def extract_object(obj, depsgraph, meters_per_unit):
     evaluated = obj.evaluated_get(depsgraph)
     matrix = evaluated.matrix_world
@@ -36,10 +27,11 @@ def extract_object(obj, depsgraph, meters_per_unit):
         mesh.calc_loop_triangles()
         vertices = []
         for vertex in mesh.vertices:
-            point = to_map_axes(matrix @ vertex.co, meters_per_unit)
+            x, y, z = matrix @ vertex.co
+            point = [value * meters_per_unit for value in (x, z, y)]
             if not all(math.isfinite(value) for value in point):
                 raise ValueError(f"{obj.name}: non-finite vertex")
-            vertices.append(point)
+            vertices.append([value if value else 0.0 for value in point])
 
         triangles = []
         for triangle in mesh.loop_triangles:
@@ -92,34 +84,7 @@ def extract_marker(obj, meters_per_unit):
     return None, None
 
 
-def extract_spawns(scene, depsgraph):
-    markers = scene.collection.children.get("TeamSpawns")
-    if markers is None:
-        raise ValueError("missing TeamSpawns collection")
-
-    spawns = []
-    for marker in markers.all_objects:
-        team = marker.get("team")
-        if marker.type != "EMPTY" or type(team) is not int or team not in (1, 2):
-            raise ValueError(f"{marker.name}: expected an Empty with integer team 1 or 2")
-
-        matrix = marker.evaluated_get(depsgraph).matrix_world
-        position = to_map_axes(matrix.translation, scene.unit_settings.scale_length)
-        heading = matrix.to_3x3() @ Vector((0, 1, 0))
-        length = math.hypot(heading.x, heading.y)
-        if not all(math.isfinite(value) for value in position) or not math.isfinite(length) or length <= 1e-6:
-            raise ValueError(f"{marker.name}: invalid position or horizontal heading")
-
-        forward = to_map_axes((heading.x / length, heading.y / length, 0))
-        spawns.append({"id": marker.name, "team": team, "position": position, "forward": forward})
-
-    for team in (1, 2):
-        if sum(spawn["team"] == team for spawn in spawns) != SPAWNS_PER_TEAM:
-            raise ValueError(f"expected {SPAWNS_PER_TEAM} spawns for team {team}")
-    return sorted(spawns, key=lambda spawn: (spawn["team"], spawn["id"]))
-
-
-def write_map(destination, objects, caution, markers=None, map_id=None):
+def write_map(destination, objects, caution, markers=None):
     def rows(items):
         return ",\n".join("        " + json.dumps(row, allow_nan=False) for row in items)
 
@@ -132,13 +97,10 @@ def write_map(destination, objects, caution, markers=None, map_id=None):
         )
     decoration = ',\n  "caution": ' + json.dumps(caution, allow_nan=False) if caution else ''
     # Optional gameplay markers; maps without them keep the original layout byte for byte.
-    if map_id is not None:
-        decoration += ',\n  "mapId": ' + str(map_id)
     for key, items in (markers or {}).items():
         decoration += (',\n  "' + key + '": [\n'
-                       + ",\n".join("    " + json.dumps(item, ensure_ascii=False, allow_nan=False) for item in items) + '\n  ]')
-    version = 2 if map_id is not None else 1
-    content = ('{\n  "version": ' + str(version) + ',\n  "units": "meters",\n  "upAxis": "Y",\n'
+                       + ",\n".join("    " + json.dumps(item, allow_nan=False) for item in items) + '\n  ]')
+    content = ('{\n  "version": 1,\n  "units": "meters",\n  "upAxis": "Y",\n'
                '  "frontFace": "clockwise",\n  "objects": [\n'
                + ",\n".join(blocks) + '\n  ]' + decoration + '\n}\n')
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +110,6 @@ def write_map(destination, objects, caution, markers=None, map_id=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--map-id", type=int, choices=(TEAM_DEATHMATCH_MAP_ID,))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
     if args.output.suffix.lower() != ".json":
         parser.error("output must be a JSON file")
@@ -182,9 +143,7 @@ def main():
         raise ValueError("scene has no collision mesh objects")
     if skipped:
         print(f"Skipped {len(skipped)} visual-only meshes outside the {COLLISION_COLLECTION} collection")
-    if args.map_id is not None:
-        markers["spawns"] = extract_spawns(scene, depsgraph)
-    write_map(args.output, objects, caution, markers, args.map_id)
+    write_map(args.output, objects, caution, markers)
 
 
 main()

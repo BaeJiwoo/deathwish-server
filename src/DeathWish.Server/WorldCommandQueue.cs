@@ -10,7 +10,6 @@ internal sealed class WorldCommandQueue
     private readonly Queue<WorldCommand> _commands = new();
     private readonly HashSet<WorldAdmission> _admissions = new();
     private readonly int _capacity;
-    private readonly bool _isArena;
     private readonly TimeProvider _timeProvider;
     private bool _accepting = true;
 
@@ -18,16 +17,15 @@ internal sealed class WorldCommandQueue
     internal int AdmissionCount { get { lock (_sync) return _admissions.Count; } }
     internal bool IsAccepting { get { lock (_sync) return _accepting; } }
 
-    internal WorldCommandQueue(int capacity, TimeProvider? timeProvider = null, bool isArena = false)
+    internal WorldCommandQueue(int capacity, TimeProvider? timeProvider = null)
     {
         if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity));
         _capacity = capacity;
-        _isArena = isArena;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     internal bool TryEnqueueJoin(ClientSession session, [NotNullWhen(true)] out WorldAdmission? admission,
-        SnapshotMode mode = SnapshotMode.Positions, string? nickname = null, bool receiveArenaShots = false)
+        SnapshotMode mode = SnapshotMode.Positions)
     {
         ArgumentNullException.ThrowIfNull(session);
         lock (_sync)
@@ -35,7 +33,7 @@ internal sealed class WorldCommandQueue
             admission = null;
             if (!_accepting || session.IsDisconnected || _admissions.Count >= _capacity) return false;
 
-            admission = new WorldAdmission(session, _timeProvider, mode, nickname, _isArena, receiveArenaShots);
+            admission = new WorldAdmission(session, _timeProvider, mode);
             _admissions.Add(admission);
             _commands.Enqueue(new WorldCommand(WorldCommandType.Join, admission));
             return true;

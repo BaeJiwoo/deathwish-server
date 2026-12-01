@@ -15,16 +15,12 @@ internal sealed class MapResource
     /// <summary>Foot positions of the map's spawn markers in file order; empty when the map has none.</summary>
     internal IReadOnlyList<Vector3> Spawns { get; }
 
-    internal IReadOnlyList<MapSpawn> TeamSpawns { get; }
-
-    internal MapResource(byte mapId, uint checksum, IReadOnlyList<Collider> colliders, IReadOnlyList<Vector3> spawns,
-        IReadOnlyList<MapSpawn> teamSpawns)
+    internal MapResource(byte mapId, uint checksum, IReadOnlyList<Collider> colliders, IReadOnlyList<Vector3> spawns)
     {
         MapId = mapId;
         Checksum = checksum;
         Colliders = colliders;
         Spawns = spawns;
-        TeamSpawns = teamSpawns;
     }
 }
 
@@ -48,14 +44,7 @@ internal static class MapResources
         }
 
         byte[] json = ReadJson(mapId, name);
-        using var stream = new MemoryStream(json, writable: false);
-        using JsonDocument document = JsonDocument.Parse(stream);
-        JsonElement map = document.RootElement;
-        bool isArena = mapId == GameMaps.TEAM_DEATHMATCH;
-        var colliders = ParseColliders(map, name, isArena ? 2 : 1);
-        var teamSpawns = isArena ? MeshWorldMap.ReadSpawns(map) : Array.Empty<MapSpawn>();
-        var spawns = isArena ? teamSpawns.Select(marker => marker.Position).ToArray() : ParseSpawns(map);
-        return new MapResource(mapId, GameMaps.ComputeChecksum(json), colliders, spawns, teamSpawns);
+        return new MapResource(mapId, GameMaps.ComputeChecksum(json), ParseColliders(json, name), ParseSpawns(json));
     }
 
     private static byte[] ReadJson(byte mapId, string name)
@@ -75,9 +64,13 @@ internal static class MapResources
         return copy.ToArray();
     }
 
-    private static IReadOnlyList<Collider> ParseColliders(JsonElement map, string name, int expectedVersion)
+    private static IReadOnlyList<Collider> ParseColliders(byte[] json, string name)
     {
-        bool isSupported = map.GetProperty("version").GetInt32() == expectedVersion &&
+        // The stream overload skips a UTF-8 byte order mark, matching the earlier loader.
+        using var stream = new MemoryStream(json, writable: false);
+        using JsonDocument document = JsonDocument.Parse(stream);
+        JsonElement map = document.RootElement;
+        bool isSupported = map.GetProperty("version").GetInt32() == 1 &&
             map.GetProperty("units").GetString() == "meters" && map.GetProperty("upAxis").GetString() == "Y" &&
             map.GetProperty("frontFace").GetString() == "clockwise";
         if (!isSupported)
@@ -90,18 +83,16 @@ internal static class MapResources
         {
             colliders.Add(ReadMesh(obj));
         }
-        if (expectedVersion == 2 && colliders.Count == 0)
-        {
-            throw new InvalidDataException($"{name} contains no collision meshes.");
-        }
         return colliders.AsReadOnly();
     }
 
     /// <summary>Reads the optional "spawns" array written by the map exporter.</summary>
-    private static IReadOnlyList<Vector3> ParseSpawns(JsonElement map)
+    private static IReadOnlyList<Vector3> ParseSpawns(byte[] json)
     {
+        using var stream = new MemoryStream(json, writable: false);
+        using JsonDocument document = JsonDocument.Parse(stream);
         var spawns = new List<Vector3>();
-        if (map.TryGetProperty("spawns", out JsonElement markers))
+        if (document.RootElement.TryGetProperty("spawns", out JsonElement markers))
         {
             foreach (JsonElement marker in markers.EnumerateArray())
             {

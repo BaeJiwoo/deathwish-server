@@ -11,14 +11,13 @@ public static class GameMaps
     public const byte FLAT = 0;
     public const byte PHYSICS_LAB = 1;
     public const byte ATRIUM = 2;
-    public const byte TEAM_DEATHMATCH = 3;
 
     private const uint CRC32_POLYNOMIAL = 0xEDB88320;
     private const byte CARRIAGE_RETURN = (byte)'\r';
     private const byte LINE_FEED = (byte)'\n';
 
     // Index = map ID. Entries after FLAT are also the resource file names.
-    private static readonly string[] Names = { "Flat", "PhysicsLab", "Atrium", "TeamDeathmatch" };
+    private static readonly string[] Names = { "Flat", "PhysicsLab", "Atrium" };
     private static readonly uint[] CrcTable = CreateCrcTable();
 
     /// <summary>Returns the resource name of a map with geometry, such as "Atrium". Flat and unknown IDs return false.</summary>

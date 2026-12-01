@@ -13,7 +13,6 @@
   <ItemGroup>
     <!-- One explicit item per map: maps/generated holds unreviewed exports with the same file names. -->
     <EmbeddedResource Include="../../maps/PhysicsLab/PhysicsLab.json" LogicalName="DeathWish.Maps.PhysicsLab.json" />
-    <EmbeddedResource Include="../../maps/TeamDeathmatch/TeamDeathmatch.json" LogicalName="DeathWish.Maps.TeamDeathmatch.json" />
     <EmbeddedResource Include="../../maps/Atrium/Atrium.json" LogicalName="DeathWish.Maps.Atrium.json" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../DeathWish.Protocol/DeathWish.Protocol.csproj" /></ItemGroup>

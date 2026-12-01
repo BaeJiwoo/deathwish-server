@@ -32,8 +32,7 @@ internal static class MapResourceTests
         Require(GameMaps.TryParse(" atrium ", out byte atrium) && atrium == GameMaps.ATRIUM, "Map names ignore case and spaces");
         Require(GameMaps.TryParse("FLAT", out byte flat) && flat == GameMaps.FLAT && !GameMaps.TryParse("Lab", out _),
             "Flat parses and unknown names are rejected");
-        Require(!GameMaps.TryGetResourceName(GameMaps.FLAT, out _) && !GameMaps.TryGetResourceName(4, out _) &&
-            GameMaps.TryGetResourceName(GameMaps.TEAM_DEATHMATCH, out string arenaName) && arenaName == "TeamDeathmatch" &&
+        Require(!GameMaps.TryGetResourceName(GameMaps.FLAT, out _) && !GameMaps.TryGetResourceName(3, out _) &&
             GameMaps.TryGetResourceName(GameMaps.ATRIUM, out string name) && name == "Atrium", "Resource names by map ID");
     }
 
@@ -44,7 +43,7 @@ internal static class MapResourceTests
             "Atrium collision meshes");
         byte[] embedded = ReadEmbedded("Atrium");
         Require(atrium.Checksum != 0 && atrium.Checksum == GameMaps.ComputeChecksum(embedded), "Atrium checksum matches its embedded JSON");
-        byte[] windowsCheckout = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(embedded).ReplaceLineEndings("\r\n"));
+        byte[] windowsCheckout = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(embedded).Replace("\n", "\r\n"));
         Require(GameMaps.ComputeChecksum(windowsCheckout) == atrium.Checksum, "A CRLF checkout of the same map has the same checksum");
 
         MapResource lab = MapResources.Load(GameMaps.PHYSICS_LAB);

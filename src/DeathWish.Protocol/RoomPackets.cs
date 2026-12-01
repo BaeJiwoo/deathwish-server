@@ -22,7 +22,7 @@ public readonly struct JoinAck
     {
     }
 
-    public JoinAck(int roomId, long playerId, long serverTick, float x, float y, float z, byte mapId, uint mapChecksum = 0)
+    public JoinAck(int roomId, long playerId, long serverTick, float x, float y, float z, byte mapId, uint mapChecksum)
     {
         MapId = mapId;
         MapChecksum = mapChecksum;
@@ -41,8 +41,7 @@ public enum RoomJoinResult : byte
     SessionUnavailable = 1,
     RoomNotFound = 2,
     AlreadyInAnotherRoom = 3,
-    WorldUnavailable = 4,
-    NicknameRequired = 5
+    WorldUnavailable = 4
 }
 
 public enum SnapshotMode : byte

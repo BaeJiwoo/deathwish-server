@@ -20,12 +20,6 @@ public enum MessageType : byte
     BarrierRoster = 29,
     CameraRay = 9,
     RaycastResult = 10,
-    JoinMatchRequest = 11,
-    MatchState = 12,
-    KillEvent = 13,
-    LatencyProbe = 14,
-    LatencyReply = 15,
-    ArenaShot = 16,
     AnimatedWorldSnapshot = 17,
     GaitWorldSnapshot = 18,
     AimedMoveInput = 19,
@@ -261,10 +255,6 @@ public static class PacketCodec
     private static void ValidateJoinAck(JoinAck ack)
     {
         ValidateRoomId(ack.RoomId);
-        if (!GameMaps.IsKnown(ack.MapId))
-        {
-            throw new InvalidDataException("Unknown world map ID.");
-        }
         if (ack.PlayerId <= 0 || ack.ServerTick <= 0 ||
             float.IsNaN(ack.X) || float.IsInfinity(ack.X) ||
             float.IsNaN(ack.Y) || float.IsInfinity(ack.Y) ||
@@ -287,7 +277,7 @@ public static class PacketCodec
     {
         if (result != RoomJoinResult.Success && result != RoomJoinResult.SessionUnavailable &&
             result != RoomJoinResult.RoomNotFound && result != RoomJoinResult.AlreadyInAnotherRoom &&
-            result != RoomJoinResult.WorldUnavailable && result != RoomJoinResult.NicknameRequired)
+            result != RoomJoinResult.WorldUnavailable)
             throw new InvalidDataException("Unknown room join result.");
     }
 
@@ -301,8 +291,6 @@ public static class PacketCodec
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
             type != MessageType.CombatWorldSnapshot && type != MessageType.LocomotionInput && type != MessageType.LocomotionWorldSnapshot &&
-            type != MessageType.JoinMatchRequest && type != MessageType.MatchState && type != MessageType.KillEvent &&
-            type != MessageType.LatencyProbe && type != MessageType.LatencyReply && type != MessageType.ArenaShot &&
             type != MessageType.DamageTaken)
             throw new InvalidDataException("Unknown message type.");
     }

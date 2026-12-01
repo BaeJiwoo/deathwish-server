@@ -54,23 +54,14 @@ New-Item -ItemType Directory -Force -Path (Join-Path $destination 'Scenes'), (Jo
 $mapsDestination = Join-Path $destination 'Resources/Maps'
 New-Item -ItemType Directory -Force -Path $mapsDestination | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/Maps.meta') -Destination (Join-Path $destination 'Resources') -Force
-foreach ($map in @('PhysicsLab', 'Atrium', 'TeamDeathmatch')) {
+foreach ($map in @('PhysicsLab', 'Atrium')) {
     Copy-Item -LiteralPath (Join-Path $repo "maps/$map/$map.json") -Destination $mapsDestination -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Resources/Maps/$map.json.meta") -Destination $mapsDestination -Force
 }
-# Remove the earlier locations so the editor only imports each map GUID once.
-foreach ($map in @('PhysicsLab', 'TeamDeathmatch')) {
-    $legacyMap = Join-Path $destination "Resources/$map.json"
-    $legacyMeta = "$legacyMap.meta"
-    if ($map -eq 'TeamDeathmatch') {
-        # The old TDM release shipped its GUID; an unrelated map can keep its existing path.
-        if (!(Test-Path -LiteralPath $legacyMeta)) { continue }
-        $expectedGuid = (Select-String -LiteralPath (Join-Path $mapsDestination "$map.json.meta") -Pattern '^guid:').Line.Trim()
-        if (!(Select-String -LiteralPath $legacyMeta -SimpleMatch $expectedGuid -Quiet)) { continue }
-    }
-    foreach ($legacy in @($legacyMap, $legacyMeta)) {
-        if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy -Force }
-    }
+# Earlier installs put PhysicsLab directly in Resources. Its GUID now belongs to Resources/Maps/PhysicsLab.json.
+$legacyMap = Join-Path $destination 'Resources/PhysicsLab.json'
+foreach ($legacy in @($legacyMap, "$legacyMap.meta")) {
+    if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy -Force }
 }
 foreach ($file in @('SyncTestWorld.shader', 'SyncTestWorld.shader.meta', 'PanoramaSky.shader', 'PanoramaSky.shader.meta', 'PrototypePost.shader', 'PrototypePost.shader.meta',
     'SkyPanorama.jpg', 'SkyPanorama.jpg.meta', 'PrototypeWall.png', 'PrototypeWall.png.meta',
@@ -92,8 +83,6 @@ foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'PrototypeP
     'CombatAudio.cs', 'CombatAudio.cs.meta', 'DamageScreenFeedback.cs', 'DamageScreenFeedback.cs.meta',
     'DamageVignetteGraphic.cs', 'DamageVignetteGraphic.cs.meta',
     'SyncTestClient.Barriers.cs', 'SyncTestClient.Barriers.cs.meta', 'BarrierWorldView.cs', 'BarrierWorldView.cs.meta',
-    'SyncTestClient.TeamDeathmatch.cs', 'SyncTestClient.TeamDeathmatch.cs.meta',
-    'TeamDeathmatchHud.cs', 'TeamDeathmatchHud.cs.meta', 'ArenaWeaponVisual.cs', 'ArenaWeaponVisual.cs.meta',
     'ServerAnimationView.cs', 'ServerAnimationView.cs.meta', 'ShooterAimView.cs', 'ShooterAimView.cs.meta',
     'ClipGaitAnimator.cs', 'ClipGaitAnimator.cs.meta')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $destination -Force
