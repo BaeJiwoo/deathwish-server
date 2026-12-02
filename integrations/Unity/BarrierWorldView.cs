@@ -92,6 +92,9 @@ namespace DeathWish.Client
             }
         }
 
+        internal Collider GetOwnedCollider(long playerId) =>
+            _views.TryGetValue(playerId, out Transform view) ? view.GetComponent<BoxCollider>() : null;
+
         private Transform CreateView(long ownerId)
         {
             var barrier = new GameObject("Barrier " + ownerId);
@@ -121,14 +124,20 @@ namespace DeathWish.Client
         private static void RemoveView(Transform view)
         {
             // Destroy is deferred. Disable immediately so an expired field cannot still obstruct the camera.
-            view.gameObject.SetActive(false);
-            Object.Destroy(view.gameObject);
+            if (view != null)
+            {
+                view.gameObject.SetActive(false);
+                Object.Destroy(view.gameObject);
+            }
         }
 
         internal void Dispose()
         {
-            _root.gameObject.SetActive(false);
-            Object.Destroy(_root.gameObject);
+            if (_root != null)
+            {
+                _root.gameObject.SetActive(false);
+                Object.Destroy(_root.gameObject);
+            }
             Object.Destroy(_mesh);
             Object.Destroy(_material);
         }

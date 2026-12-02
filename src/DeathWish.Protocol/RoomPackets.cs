@@ -41,7 +41,8 @@ public enum RoomJoinResult : byte
     SessionUnavailable = 1,
     RoomNotFound = 2,
     AlreadyInAnotherRoom = 3,
-    WorldUnavailable = 4
+    WorldUnavailable = 4,
+    RoomFull = 5
 }
 
 public enum SnapshotMode : byte
@@ -59,6 +60,8 @@ public enum SnapshotMode : byte
 
 public readonly struct JoinRoomRequest
 {
+    public const int AUTO_ROOM_ID = 0;
+
     public int RoomId { get; }
     public SnapshotMode Mode { get; }
     public bool ReceivesAnimation => Mode == SnapshotMode.BonePoses;

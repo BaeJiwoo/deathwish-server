@@ -10,7 +10,7 @@
 
 | 기능 | 어디서 시작하나 | 기능을 수정할 때 보는 문서 |
 | --- | --- | --- |
-| 9봇 개인전 | Windows에서 `start-ffa-practice.cmd` 실행. Atrium 2번 방에서 봇 9명과 플레이 | [봇전 실행, K/D/A 집계와 자동 검증](docs/BotPractice.md) |
+| 9봇 개인전 | Windows에서 `start-ffa-practice.cmd` 실행 후 게임의 **매치 시작** 선택 | [봇전 실행, K/D/A 집계와 자동 검증](docs/BotPractice.md) |
 | 부하 테스트 | 로컬은 `start-local-test.ps1`, EC2는 `start-aws-test.ps1` | [시나리오 → 봇 → 서버 계측 → 보고서](features/load-testing/README.md) |
 | 사용자 맵 리소스 생성 | `maps/input/`에 .blend를 넣고 `python features/map-generation/build_maps.py` 실행 | [원본 → JSON 리소스 → 서버와 Unity](features/map-generation/README.md) |
 
@@ -60,7 +60,7 @@ AWS CLI가 없으면 설치 창이 열립니다. 유효한 AWS 인증이 없으�
 
 ## 서버 실행
 
-.NET 10 SDK가 필요합니다. 기본 주소는 `127.0.0.1:7777`이며, 아래 로컬 PhysicsLab 예제에서는 서버, Unity, MockClient 모두 `127.0.0.1:17779`를 사용합니다. 저장소 루트에서 실행하세요.
+.NET 10 SDK가 필요합니다. 서버의 기본 주소는 `127.0.0.1:7777`입니다. 아래 예제는 Unity 메인 메뉴의 초기 설정인 `127.0.0.1:17779`로 서버를 시작합니다.
 
 ```powershell
 $env:SERVER_ROOM_COUNT = '2'
@@ -73,7 +73,7 @@ dotnet run --project src/DeathWish.Server -- 127.0.0.1 17779
 
 ## 개발 진행
 
-Stage 7 snapshots and WASD clients are implemented and awaiting review. Unity's SyncTestScene displays local server coordinates on its preplaced Canvas, shows players in a third-person Game view, and keeps Scene-view Gizmos for diagnostics. Run the installer to update the Unity client. Follow the [server test guide](docs/Testing.md) for VS Code, MockClient and Unity checks.
+Unity 클라이언트는 Bob이 보이는 메인 화면에서 **매치 시작**을 누르면 TCP로 연결합니다. 서버는 먼저 번호가 낮은 일반 방부터 빈자리를 찾고, 일반 방이 모두 찼으면 연습 방의 빈자리도 확인합니다. 방마다 봇·플레이어·입장 예약을 합쳐 최대 10자리입니다. 모든 방이 가득 차면 클라이언트에 결과를 반환해 메인 화면에서 다시 시도할 수 있습니다. [서버 테스트 가이드](docs/Testing.md)
 
 단계별 구현 항목과 리뷰 기준은 [구현 계획](docs/ImplementationPlan.md), 코딩 규칙은 [AGENTS.md](AGENTS.md)에 기록합니다. 각 단계를 구현·검증한 뒤 코드 리뷰를 거쳐 다음 단계로 진행합니다.
 
@@ -91,19 +91,15 @@ Stage 7 snapshots and WASD clients are implemented and awaiting review. Unity's 
 .\mockclient\Start-MockClient.ps1 -Port 17779
 ```
 
-새로 열린 MockClient 콘솔에 아래 두 줄을 차례로 입력합니다.
+다른 접속자가 없는 일반 서버에서 테스트합니다. 새로 열린 MockClient 콘솔에 다음 두 줄을 입력해 1번 방에 입장합니다.
 
 ```text
-/join 2
+/join 1
 /wasd
 ```
 
-Unity에서는 `SyncTestScene`을 열고 **Play**를 누른 뒤 다음 값으로 **Connect**를 누릅니다.
+클라이언트 프로젝트의 `Assets/DeathWishMovement/Scenes/MainMenu.unity`를 열고 **Play → 매치 시작**을 누릅니다. 기본 서버 주소는 `127.0.0.1:17779`입니다. 이 예제에서는 1번 방에 자리가 있어 Unity도 같은 방으로 배정됩니다. MockClient에서 WASD로 움직이면 Unity에서 상대 이동을 볼 수 있습니다.
 
-| Host | Port | Room |
-| --- | --- | --- |
-| `127.0.0.1` | `17779` | `2` |
-
-두 클라이언트가 접속하면 Unity에 **Players: 2**가 표시됩니다. MockClient 창에서 WASD로 움직이면 Unity에서 상대 캐릭터의 움직임을 볼 수 있습니다. PhysicsLab은 가장 높은 번호의 방이므로 방 개수를 바꿨다면 양쪽에서 해당 번호로 입장하세요. 나머지 방은 개인전 맵 [Atrium](docs/AtriumMapDesign.md)이며, 방별 맵은 `SERVER_ROOM_MAPS`로 바꿀 수 있습니다.
+게임에서 **Esc → 메인 화면으로**를 선택하면 퇴장합니다. 서버 저장소의 설치기로 별도의 Unity 프로젝트에 구성한 진단용 씬의 접속 절차는 [Unity 연동 가이드](integrations/Unity/README.md)에 있습니다.
 
 추가 실행 방법과 문제 해결은 [서버 테스트 가이드](docs/Testing.md)와 [Unity 연동 가이드](integrations/Unity/README.md)를 참고하세요. Unity에서 `Char: 65279` 오류가 발생하면 에디터를 닫고 `integrations/Unity/Install.ps1`을 다시 실행하세요.

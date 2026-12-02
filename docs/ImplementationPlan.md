@@ -205,7 +205,7 @@ Review each unit before committing it and starting the next unit.
 
 ### 슈터 자세와 AR 소총 장착
 
-캐릭터는 에셋 저장소의 AR 모델을 양손에 들고 카메라가 바라보는 방향을 조준한다. 오른손 손바닥에 모델의 손잡이 원점을 놓고 왼팔의 팔꿈치와 손목을 모델의 지지점에 맞춘다. 정지 중 카메라를 돌리면 그 자리에서 방향을 바꾸고, 이동 중에도 좌우·상하 조준이 카메라를 따른다. 좌클릭하면 발사한 클라이언트에서 총구 소켓과 서버 응답 지점을 잇는 궤적을 그린다.
+캐릭터는 에셋 저장소의 AR 모델을 양손에 들고 카메라가 바라보는 방향을 조준한다. 오른손 손바닥에 모델의 손잡이 원점을 놓고 왼팔의 팔꿈치와 손목을 모델의 지지점에 맞춘다. 정지 중 카메라를 돌리면 그 자리에서 방향을 바꾸고, 이동 중에도 좌우·상하 조준이 카메라를 따른다. 좌클릭하면 사수의 화면에 총구 소켓에서 조준 방향으로 궤적이 즉시 보인다. 서버가 명중을 확인하면 실제 탄착점에 충돌 효과를 표시한다.
 
 **구현 · 리뷰 대기.** 서버는 물리 처리 후 실제 이동으로 걷기 상태·누적 주기·방향을 결정한다. Unity는 이동 입력과 카메라 yaw·pitch를 19번 패킷으로 함께 전송한다. 서버는 마지막 수락한 조준 방향을 20번 스냅숏의 플레이어별 보행 상태에 포함한다. 클라이언트 Animator가 ShooterPack 전진 걷기와 정지 클립을 표시한다. 기존 위치·관절각·보행 클라이언트는 각각 7·17·18번을 사용한다.
 
@@ -305,3 +305,23 @@ Implemented for review on the dedicated feature branch. The authoritative room v
 ## Atrium free-for-all practice
 
 The practice host opens room 2 for one player and nine bots. The server credits kills, deaths and assists and sends the player's totals to the Unity combat HUD. See the [practice notes](devlog/2026-12-02.md).
+
+## Main-menu matchmaking
+
+User approved proceeding from the main-menu and matchmaking review to hitscan presentation. TCP accept reserves a seat, then the game client's score-enabled admission request confirms the room and creates the player on a world tick. Each room has ten seats including bots. Explicit room selection remains available to practice and testing clients. Run `dotnet run --project tests/DeathWish.ConnectionTests -c Release -- --matchmaking` to verify room selection, simultaneous accepts, capacity, reservation expiry and reconnection. See the [admission protocol](Protocol.md).
+
+## Hitscan shot presentation
+
+Each accepted local shot displays a full tracer from the muzzle along the aim direction. The line fades in 75 ms. A confirmed impact appears at the server's hit point, and head or body hits trigger the HUD marker. Review delayed replies, misses, protected targets and repeated shots separately. Observers receive a firing event and render a directional tracer from the remote player's displayed pose. See the [client integration](integrations/Unity/README.md) for the shooting controls.
+
+For muzzle-origin shots, capture the rifle socket and camera from the same rendered pose. Verify that the server resolves the shot from that muzzle toward the crosshair, including the case where only the shoulder camera can see the target. Verify that the first visible tracer starts at the barrel in both shoulder views and that older camera-ray messages remain compatible. See the [wire format](Protocol.md#render-time-hit-detection).
+
+At an Atrium wall, Bob must bring the rifle in before the barrel clips through the surface. A click while the weapon is obstructed must produce no shot, sound or recoil. Check that backing away restores normal fire, that opposing barriers block the weapon and that the owner can still shoot through their own barrier. Review the rendered rifle and shot events as well as the target's health.
+
+For each confirmed impact, review the small white-gold flash from the side as well as from the shooter's camera. It starts at full brightness and disappears within 70 ms. Wall and floor hits should face outward from their respective surfaces. Misses and rejected shots should have no impact effect. Keep the shooter's confirmed coordinates, HUD hit markers and existing tracer timing.
+
+## First-person and third-person cameras
+
+Implemented for review. C switches between a stable eye-level first-person camera and the third-person shoulder camera. The game options offer both choices and persist the selected view. V changes shoulders in third person. First person uses Bob's existing arms and world rifle, with the local head and neck hidden after animation sampling. The captured shot still uses the displayed camera and the real muzzle from that same pose.
+
+Review standing and crouched views, zoom, repeated switches, options Apply and Back, respawn, and both shoulder positions. Check wall obstruction and recovery in both perspectives and confirm that other clients see the complete character. See the [integration controls](../integrations/Unity/README.md).

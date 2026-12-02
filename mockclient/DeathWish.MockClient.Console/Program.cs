@@ -59,9 +59,9 @@ try
         string[] parts = message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (parts.FirstOrDefault() is "/join" or "/joinshoot")
         {
-            if (parts.Length != 2 || !int.TryParse(parts[1], out int roomId) || roomId <= 0)
+            if (parts.Length != 2 || !int.TryParse(parts[1], out int roomId) || roomId < JoinRoomRequest.AUTO_ROOM_ID)
             {
-                Console.Error.WriteLine("Usage: /join <positive roomId>");
+                Console.Error.WriteLine($"Usage: {parts[0]} <roomId> (0 for automatic matchmaking)");
                 if (args.Length == 3) return 1;
                 continue;
             }

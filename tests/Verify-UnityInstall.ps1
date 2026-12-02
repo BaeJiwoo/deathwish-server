@@ -89,6 +89,7 @@ for ($attempt = 0; $attempt -lt 2; $attempt++) {
         'Resources/CombatSounds/Step2.wav', 'Resources/CombatSounds/Step2.wav.meta',
         'Resources/CombatSounds/Step3.wav', 'Resources/CombatSounds/Step3.wav.meta',
         'RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'PrototypePostProcess.cs', 'PrototypePostProcess.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
+        'BulletImpact.cs', 'BulletImpact.cs.meta',
         'CrosshairHitFeedback.cs', 'CrosshairHitFeedback.cs.meta',
         'CombatAudio.cs', 'CombatAudio.cs.meta', 'DamageScreenFeedback.cs', 'DamageScreenFeedback.cs.meta',
         'DamageVignetteGraphic.cs', 'DamageVignetteGraphic.cs.meta',

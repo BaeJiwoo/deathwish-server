@@ -92,7 +92,7 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
             var slab = new Box(PLAYER_WIDTH_METERS - 2 * CLEARANCE_TOLERANCE_METERS,
                 2 * CLEARANCE_TOLERANCE_METERS, PLAYER_DEPTH_METERS - 2 * CLEARANCE_TOLERANCE_METERS);
             var pose = new RigidPose(top - Vector3.UnitY * CLEARANCE_TOLERANCE_METERS, Quaternion.Identity);
-            var query = new StandClearanceQuery(_barrierHandles);
+            var query = new TerrainClearanceQuery(_barrierHandles);
             _simulation.Sweep(slab, pose, new BodyVelocity(Vector3.UnitY),
                 PLAYER_HEIGHT_METERS - CROUCHED_HEIGHT_METERS, _pool, ref query);
             if (query.IsBlocked)
@@ -107,7 +107,16 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
         return wantsCrouch;
     }
 
-    private struct StandClearanceQuery(HashSet<StaticHandle> barriers) : ISweepHitHandler
+    internal bool DoesTerrainObstructBarrel(Vector3 start, Vector3 end, float radiusMeters)
+    {
+        var query = new TerrainClearanceQuery(_barrierHandles);
+        // A unit interval sweeps the full displacement, also reporting initial overlap at zero.
+        _simulation.Sweep(new Sphere(radiusMeters), new RigidPose(start, Quaternion.Identity),
+            new BodyVelocity(end - start), 1f, _pool, ref query);
+        return query.IsBlocked;
+    }
+
+    private struct TerrainClearanceQuery(HashSet<StaticHandle> barriers) : ISweepHitHandler
     {
         internal bool IsBlocked;
 
@@ -153,10 +162,11 @@ internal sealed partial class PlayerPhysicsSimulation : IDisposable
         body.ApplyLinearImpulse(Vector3.UnitY * (deltaSpeed / body.LocalInertia.InverseMass));
     }
 
-    internal float? CastTerrainRay(Vector3 origin, Vector3 direction, bool includeBarriers = true)
+    internal float? CastTerrainRay(Vector3 origin, Vector3 direction, bool includeBarriers = true,
+        float maxDistanceMeters = RAY_RANGE_METERS)
     {
         var query = new ClosestTerrainHit(groundOnly: false, includeBarriers ? null : _barrierHandles);
-        _simulation.RayCast(origin, direction, RAY_RANGE_METERS, ref query);
+        _simulation.RayCast(origin, direction, maxDistanceMeters, ref query);
         return query.Hit.HasValue ? query.Distance : null;
     }
 

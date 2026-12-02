@@ -153,9 +153,13 @@ internal static partial class AnimationWorldTests
 
     private static ShotViewTime At(long time) => new(time, time, time);
 
-    private static string FireRendered(GameWorld world, EmbeddedChannel channel, Vector3 offset, Vector3 direction, ShotViewTime time)
+    private static string FireRendered(GameWorld world, EmbeddedChannel channel, Vector3 offset, Vector3 direction,
+        ShotViewTime time, Vector3? muzzleOffset = null)
     {
-        channel.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(new CameraRay(offset, direction, time))));
+        CameraRay ray = muzzleOffset is Vector3 muzzle
+            ? new CameraRay(offset, direction, time, muzzle)
+            : new CameraRay(offset, direction, time);
+        channel.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(ray)));
         world.Tick(TICK_SECONDS);
         var replies = new List<string>();
         while (channel.ReadOutbound<IByteBuffer>() is { } buffer)
@@ -195,16 +199,21 @@ internal static partial class AnimationWorldTests
 
     private static RoomManager CreateRoomWithWall(SessionManager sessions)
     {
+        return CreateRoomWithMap(sessions, """
+            {"version":1,"units":"meters","upAxis":"Y","frontFace":"clockwise","objects":[
+              {"name":"floor","vertices":[[-10,0,-10],[10,0,-10],[10,0,10],[-10,0,10]],"triangles":[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]},
+              {"name":"wall","vertices":[[-4,0,1],[-4,3,1],[4,3,1],[4,0,1]],"triangles":[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]}]}
+            """);
+    }
+
+    private static RoomManager CreateRoomWithMap(SessionManager sessions, string mapJson)
+    {
         const string MAP_VARIABLE = "DEATHWISH_MAP_PATH";
         string? previous = Environment.GetEnvironmentVariable(MAP_VARIABLE);
         string path = Path.GetTempFileName();
         try
         {
-            File.WriteAllText(path, """
-                {"version":1,"units":"meters","upAxis":"Y","frontFace":"clockwise","objects":[
-                  {"name":"floor","vertices":[[-10,0,-10],[10,0,-10],[10,0,10],[-10,0,10]],"triangles":[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]},
-                  {"name":"wall","vertices":[[-4,0,1],[-4,3,1],[4,3,1],[4,0,1]],"triangles":[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]}]}
-                """);
+            File.WriteAllText(path, mapJson);
             Environment.SetEnvironmentVariable(MAP_VARIABLE, path);
             return new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider());
         }

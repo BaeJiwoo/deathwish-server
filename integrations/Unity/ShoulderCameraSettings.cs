@@ -8,6 +8,7 @@ namespace DeathWish.Client
     [Serializable]
     internal sealed class ShoulderCameraSettings
     {
+        internal const string FIRST_PERSON_PREF = "DeathWish.Camera.FirstPerson";
         // Even at maximum pitch and all three maxima, the camera stays inside the protocol's 8 m limit.
         private const float MIN_SIDE_METERS = 0f;
         private const float MAX_SIDE_METERS = 1.6f;
@@ -35,11 +36,23 @@ namespace DeathWish.Client
             Bind(_distanceInput, "DistanceMeters", _distanceMeters, MIN_DISTANCE_METERS, MAX_DISTANCE_METERS, v => _distanceMeters = v);
         }
 
+        public void ReloadDistances()
+        {
+            _sideMeters = ReadDistance(PREFIX + "SideMeters", _sideMeters, MIN_SIDE_METERS, MAX_SIDE_METERS);
+            _heightMeters = ReadDistance(PREFIX + "HeightMeters", _heightMeters, MIN_HEIGHT_METERS, MAX_HEIGHT_METERS);
+            _distanceMeters = ReadDistance(PREFIX + "DistanceMeters", _distanceMeters, MIN_DISTANCE_METERS, MAX_DISTANCE_METERS);
+        }
+
+        private static float ReadDistance(string key, float initial, float min, float max)
+        {
+            float value = PlayerPrefs.GetFloat(key, initial);
+            return float.IsNaN(value) || float.IsInfinity(value) ? initial : Mathf.Clamp(value, min, max);
+        }
+
         private static void Bind(InputField input, string key, float initial, float min, float max, Action<float> apply)
         {
             key = PREFIX + key;
-            float value = PlayerPrefs.GetFloat(key, initial);
-            value = float.IsNaN(value) || float.IsInfinity(value) ? initial : Mathf.Clamp(value, min, max);
+            float value = ReadDistance(key, initial, min, max);
             apply(value);
             if (input == null)
             {

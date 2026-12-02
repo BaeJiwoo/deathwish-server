@@ -47,10 +47,10 @@ internal sealed class PracticeHostForm : Form
         _ready = ready;
         Text = "DeathWish · 9봇 개인전";
         string siblingPlayer = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-            @"..\ffa-practice-client\deathwish-client.exe"));
+            @"..\ffa-menu-client\deathwish-client.exe"));
         _playerPath = playerPath ?? (File.Exists(siblingPlayer) ? siblingPlayer :
             Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
-                @"..\..\..\..\..\.local\ffa-practice-client\deathwish-client.exe")));
+                @"..\..\..\..\..\.local\ffa-menu-client\deathwish-client.exe")));
         _launchOnStart = playerPath is not null || File.Exists(_playerPath);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -78,7 +78,7 @@ internal sealed class PracticeHostForm : Form
         {
             AutoSize = true,
             Margin = new Padding(3, 8, 3, 3),
-            Text = "게임에 입장한 뒤 Capture input을 누르면 조작할 수 있습니다.\n이 창을 닫으면 봇전이 종료됩니다."
+            Text = "게임 메인 화면에서 매치 시작을 누르면 봇전에 입장합니다.\n이 창을 닫으면 봇전이 종료됩니다."
         });
         _join.Click += (_, _) => LaunchPlayer(_playerPath);
         layout.Controls.Add(_join);

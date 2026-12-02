@@ -52,8 +52,8 @@ public sealed class ClientSession : IWorldSession
             {
                 return;
             }
-            RoomJoinResult result = rooms.Join(SessionId, request.RoomId, request.Mode);
-            Send(PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(request.RoomId, result)));
+            RoomJoinResult result = rooms.Join(SessionId, request.RoomId, request.Mode, out int assignedRoomId);
+            Send(PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(assignedRoomId, result)));
         }
     }
 

@@ -30,7 +30,8 @@ public enum MessageType : byte
     LocomotionInput = 24,
     LocomotionWorldSnapshot = 25,
     DamageTaken = 26,
-    CombatScore = 30
+    CombatScore = 30,
+    RenderedMuzzleRay = 31
 }
 
 public static class PacketCodec
@@ -131,7 +132,7 @@ public static class PacketCodec
 
     public static byte[] EncodeJoinRoomRequest(JoinRoomRequest request)
     {
-        ValidateRoomId(request.RoomId);
+        ValidateRequestedRoomId(request.RoomId);
         if (request.Mode > SnapshotMode.ScoredCombat)
         {
             throw new InvalidDataException("Unknown snapshot mode.");
@@ -168,14 +169,13 @@ public static class PacketCodec
             ValidatePayloadLength(payload, JOIN_ROOM_ID_SIZE);
         }
         int roomId = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan());
-        ValidateRoomId(roomId);
+        ValidateRequestedRoomId(roomId);
         return new JoinRoomRequest(roomId, mode);
     }
 
     public static byte[] EncodeJoinRoomResponse(JoinRoomResponse response)
     {
-        ValidateRoomId(response.RoomId);
-        ValidateRoomJoinResult(response.Result);
+        ValidateJoinResponse(response.RoomId, response.Result);
         byte[] frame = new byte[HEADER_SIZE + 5];
         frame[1] = 5;
         frame[2] = (byte)MessageType.JoinRoomResponse;
@@ -189,8 +189,7 @@ public static class PacketCodec
         ValidatePayloadLength(payload, 5);
         int roomId = BinaryPrimitives.ReadInt32BigEndian(payload.AsSpan(0, 4));
         var result = (RoomJoinResult)payload[4];
-        ValidateRoomId(roomId);
-        ValidateRoomJoinResult(result);
+        ValidateJoinResponse(roomId, result);
         return new JoinRoomResponse(roomId, result);
     }
 
@@ -274,12 +273,28 @@ public static class PacketCodec
         if (roomId <= 0) throw new InvalidDataException("Room ID must be positive.");
     }
 
-    private static void ValidateRoomJoinResult(RoomJoinResult result)
+    private static void ValidateRequestedRoomId(int roomId)
     {
-        if (result != RoomJoinResult.Success && result != RoomJoinResult.SessionUnavailable &&
-            result != RoomJoinResult.RoomNotFound && result != RoomJoinResult.AlreadyInAnotherRoom &&
-            result != RoomJoinResult.WorldUnavailable)
+        if (roomId < JoinRoomRequest.AUTO_ROOM_ID)
+        {
+            throw new InvalidDataException("Room ID must be zero for matchmaking or positive for a specific room.");
+        }
+    }
+
+    private static void ValidateJoinResponse(int roomId, RoomJoinResult result)
+    {
+        if (result > RoomJoinResult.RoomFull)
+        {
             throw new InvalidDataException("Unknown room join result.");
+        }
+        if (result == RoomJoinResult.Success)
+        {
+            ValidateRoomId(roomId);
+        }
+        else
+        {
+            ValidateRequestedRoomId(roomId);
+        }
     }
 
     internal static void ValidateType(MessageType type)
@@ -288,7 +303,8 @@ public static class PacketCodec
             type != MessageType.JoinRoomRequest && type != MessageType.JoinRoomResponse && type != MessageType.JoinAck &&
             type != MessageType.MoveInput && type != MessageType.WorldSnapshot && type != MessageType.Jump &&
             type != MessageType.SubscribeBarriers && type != MessageType.SummonBarrier && type != MessageType.BarrierRoster &&
-            type != MessageType.CameraRay && type != MessageType.RenderedCameraRay && type != MessageType.RaycastResult &&
+            type != MessageType.CameraRay && type != MessageType.RenderedCameraRay && type != MessageType.RenderedMuzzleRay &&
+            type != MessageType.RaycastResult &&
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
             type != MessageType.CombatWorldSnapshot && type != MessageType.LocomotionInput && type != MessageType.LocomotionWorldSnapshot &&

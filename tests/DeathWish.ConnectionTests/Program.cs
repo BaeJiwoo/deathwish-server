@@ -49,6 +49,21 @@ if (args.Length == 1 && args[0] == "--practice-room")
     return 0;
 }
 
+if (args.Length == 1 && args[0] == "--matchmaking")
+{
+    RoomProtocolTests.Run();
+    MatchmakingTests.Run();
+    return 0;
+}
+
+if (args.Length == 1 && args[0] == "--muzzle-shots")
+{
+    AnimationProtocolTests.Run();
+    AnimationWorldTests.Run();
+    return 0;
+}
+
+MatchmakingTests.Run();
 ServerOptionsTests.Run();
 GravityTests.Run();
 PrimitiveTests.Run();

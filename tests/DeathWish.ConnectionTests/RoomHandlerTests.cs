@@ -58,7 +58,6 @@ static class RoomHandlerTests
         foreach (byte[] invalid in new[] {
             new byte[] { 0, 0, 3 }, new byte[] { 0, 3, 3, 0, 0, 1 },
             new byte[] { 0, 5, 3, 0, 0, 0, 1, 0 },
-            new byte[] { 0, 4, 3, 0, 0, 0, 0 },
             new byte[] { 0, 4, 3, 255, 255, 255, 255 },
             PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(1, RoomJoinResult.Success)) })
         {

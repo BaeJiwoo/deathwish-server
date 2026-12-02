@@ -13,6 +13,7 @@ using UnityEngine;
 using UnityEngine.Animations;
 using UnityEngine.Playables;
 using UnityEngine.UI;
+using MessageType = DeathWish.Protocol.MessageType;
 
 namespace DeathWish.Client.Editor
 {
@@ -112,12 +113,15 @@ namespace DeathWish.Client.Editor
                         _client.Disconnect();
                         if (Resources.Load<GameObject>("bob_rigged") != null)
                         {
+                            VerifyAtriumWall(_client);
+                            _client.Disconnect();
                             ShooterAimSceneCheck.Verify(_client);
                             _client.Disconnect();
                         }
                     }
 
                     VerifyLocalCrouchCamera(_client);
+                    VerifyCameraPerspective(_client);
                     _client.Disconnect();
                     string configuredPort = Environment.GetEnvironmentVariable(PORT_ENV);
                     _requiresBob = Environment.GetEnvironmentVariable(REQUIRE_BOB_ENV) == "1" ||
@@ -148,6 +152,7 @@ namespace DeathWish.Client.Editor
 
         private static void VerifyOffline(SyncTestClient client)
         {
+            Invoke(client, "SelectMap", GameMaps.FLAT, 0u);
             SetField(client, "_playerId", LOCAL_ID);
             SetField(client, "_usesServerAnimation", true);
             SetField(client, "_yawDegrees", 35f);
@@ -309,6 +314,56 @@ namespace DeathWish.Client.Editor
             Require(Vector3.Distance(origin, camera.position) < POSITION_TOLERANCE_METERS && ray.ViewTime.HasValue,
                 "A crouched shot must start at the displayed camera and carry its snapshot time.");
             Debug.Log($"PASS local crouch: camera lowered {drop:F3} m and its ray starts at the displayed position.");
+        }
+
+        private static void VerifyCameraPerspective(SyncTestClient client)
+        {
+            const string PREF = "DeathWish.Camera.FirstPerson";
+            bool hadPreference = PlayerPrefs.HasKey(PREF);
+            int saved = PlayerPrefs.GetInt(PREF, 0);
+            try
+            {
+                PlayerPrefs.SetInt(PREF, 0);
+                client.ApplyCameraOptions();
+                Render(client, 1.25d);
+                Transform camera = GetField<Transform>(client, "_viewCamera");
+                Quaternion direction = camera.rotation;
+                bool leftShoulder = GetField<bool>(client, "_isLeftShoulder");
+                Transform marker = Marker(client, LOCAL_ID);
+                client.TogglePerspective();
+                Render(client, 1.25d);
+                Require(PlayerPrefs.GetInt(PREF) == 1, "The first-person choice must be saved.");
+                Require(Vector2.Distance(new Vector2(camera.position.x, camera.position.z),
+                    new Vector2(marker.position.x, marker.position.z)) < POSITION_TOLERANCE_METERS,
+                    "First person must place the camera over the displayed player.");
+                Require(Quaternion.Angle(direction, camera.rotation) < ANGLE_TOLERANCE_DEGREES,
+                    "Changing perspective must preserve the current aim rotation.");
+                object shot = typeof(SyncTestClient).GetMethod("CaptureShot", PRIVATE_INSTANCE)
+                    .Invoke(client, new object[] { marker });
+                var request = (CameraRay)shot.GetType().GetField("Request").GetValue(shot);
+                Require(request.ViewTime.HasValue, "First-person shots must retain the displayed snapshot time.");
+                client.SwapShoulder();
+                Require(GetField<bool>(client, "_isLeftShoulder") == leftShoulder,
+                    "V must leave the saved shoulder alone while in first person.");
+                client.TogglePerspective();
+                Render(client, 1.25d);
+                Require(!GetField<bool>(client, "_isFirstPerson") && PlayerPrefs.GetInt(PREF) == 0,
+                    "The second toggle must restore third person and save it.");
+                Debug.Log("PASS perspective: saved toggles, stable aim, eye position and captured shot.");
+            }
+            finally
+            {
+                if (hadPreference)
+                {
+                    PlayerPrefs.SetInt(PREF, saved);
+                }
+                else
+                {
+                    PlayerPrefs.DeleteKey(PREF);
+                }
+                PlayerPrefs.Save();
+                client.ApplyCameraOptions();
+            }
         }
 
         private static void VerifyHeldPose(Transform marker, Vector3 feet, short yaw, bool walking, uint phase,
@@ -614,6 +669,45 @@ namespace DeathWish.Client.Editor
             throw new InvalidOperationException("Bob must have a visible skinned mesh bound to a left thigh bone.");
         }
 
+        private static void VerifyAtriumWall(SyncTestClient client)
+        {
+            Invoke(client, "SelectMap", GameMaps.ATRIUM, 0u);
+            Transform wall = client.transform.Find("Atrium/CoverTall_NE");
+            Bounds wallBounds = wall.GetComponent<MeshCollider>().bounds;
+            float nearFace = wallBounds.min.x;
+            SetField(client, "_playerId", LOCAL_ID);
+            SetField(client, "_usesServerAnimation", true);
+            SetField(client, "_yawDegrees", 90f);
+            SetField(client, "_pitchDegrees", 0f);
+            var close = new Vector3(nearFace - 0.42f, 0f, 3f);
+            Apply(client, 60, 2_000_000, 20.0, close, null, 9_000, false, 0);
+            Apply(client, 63, 2_100_000, 20.1, close, null, 9_000, false, 0);
+            var actions = GetField<System.Collections.ICollection>(client, "_actions");
+            for (int frame = 0; frame < 4; frame++)
+            {
+                double now = 20.2 + frame * INPUT_INTERVAL_SECONDS;
+                Render(client, now);
+                Transform marker = Marker(client, LOCAL_ID);
+                Transform muzzle = FindMuzzle(marker);
+                var rifleMeshes = muzzle.parent.GetComponentsInChildren<MeshRenderer>(true);
+                Require(muzzle.position.x < nearFace && rifleMeshes.Length > 0 &&
+                    rifleMeshes.All(mesh => !mesh.bounds.Intersects(wallBounds)),
+                    "The full rifle, including its stock and barrel, must remain clear of the Atrium wall.");
+                Invoke(client, "QueueLocalShot", marker, now);
+                Require(actions.Count == 0 && !GetField<Dictionary<long, double>>(client, "_shotStarts").ContainsKey(LOCAL_ID) &&
+                    !client.GetComponentsInChildren<LineRenderer>().Any(line => line.name == "BulletTrail" && line.enabled),
+                    "A held cover pose must block the request, recoil and tracer on every frame.");
+            }
+            var clear = close + Vector3.left;
+            Apply(client, 66, 2_200_000, 20.2, clear, null, 9_000, false, 0);
+            Render(client, 20.5);
+            Transform clearMarker = Marker(client, LOCAL_ID);
+            Require(Vector3.Dot(FindMuzzle(clearMarker).forward, Vector3.right) > 0.99f,
+                "Stepping back must restore the normal aim pose.");
+            Invoke(client, "QueueLocalShot", clearMarker, 20.5);
+            Require(actions.Count == 1, "Clearing the wall must allow the next shot.");
+        }
+
         private static void VerifyDelayedShot(SyncTestClient client, Transform marker, double nextRenderSeconds)
         {
             Transform muzzle = FindMuzzle(marker);
@@ -622,13 +716,31 @@ namespace DeathWish.Client.Editor
             AssertBarrel(marker, view);
             const double CLICK_SECONDS = 10.15;
             Invoke(client, "QueueLocalShot", marker, CLICK_SECONDS);
+            LineRenderer trail = client.transform.Find("BulletTrail").GetComponent<LineRenderer>();
+            Vector3 tracerEnd = trail.GetPosition(1);
+            Require(trail.enabled && Vector3.Distance(trail.GetPosition(0), clickPosition) < POSITION_TOLERANCE_METERS &&
+                Vector3.Distance(clickPosition, tracerEnd) > POSITION_TOLERANCE_METERS,
+                "A local click must draw the complete visible ray from the captured muzzle before a reply.");
+            object shotFeedback = GetField<object>(client, "_feedback");
+            MethodInfo tickEffects = shotFeedback.GetType().GetMethod("Update");
+            tickEffects.Invoke(shotFeedback, new object[] { (float)CLICK_SECONDS + 0.035f });
+            Require(trail.enabled && trail.GetPosition(0) == clickPosition && trail.GetPosition(1) == tracerEnd,
+                "The hitscan trace must fade in place without moving its leading or trailing endpoint.");
             var queue = (System.Collections.IEnumerable)GetField<object>(client, "_actions");
             object shot = queue.Cast<object>().Single();
             var request = (CameraRay)shot.GetType().GetField("Request").GetValue(shot);
+            byte[] packet = ActionCodec.EncodeRay(request);
+            Require((MessageType)packet[2] == MessageType.RenderedMuzzleRay, "Bob must send the captured muzzle.");
+            CameraRay decoded = ActionCodec.DecodeRay(MessageType.RenderedMuzzleRay, packet.Skip(PacketCodec.HEADER_SIZE).ToArray());
+            Require(decoded.MuzzleOffset.HasValue, "The muzzle offset must survive the protocol round trip.");
+            var offset = decoded.MuzzleOffset.Value;
+            Vector3 wireMuzzle = marker.position + new Vector3(offset.X, offset.Y, offset.Z);
+            Require(Vector3.Distance(wireMuzzle, muzzle.position) <= 0.001f &&
+                Vector3.Distance(wireMuzzle, trail.GetPosition(0)) <= 0.001f,
+                "On the firing frame the rendered barrel, tracer and transmitted muzzle must coincide.");
             var rayDirection = new Vector3(request.Direction.X, request.Direction.Y, request.Direction.Z);
             Require(Vector3.Angle(rayDirection, view) < ANGLE_TOLERANCE_DEGREES,
                 "Recoil must leave the click-time camera ray intact.");
-            Require(Vector3.Angle(muzzle.forward, view) > 1f, "The click must move the local rifle in the same frame.");
             ShooterAimSceneCheck.VerifyClipAt(marker.Find("ServerRig"), "ShooterWalk", 0f);
             Transform[] bones = marker.GetComponentsInChildren<Transform>();
             Transform upperArm = bones.Single(t => t.name.EndsWith("RightArm", StringComparison.Ordinal));
@@ -654,11 +766,12 @@ namespace DeathWish.Client.Editor
             AssertBarrel(marker, view);
             Require(Vector3.Distance(muzzle.position, clickPosition) > POSITION_TOLERANCE_METERS,
                 "The player must have moved before the raycast response.");
+            tickEffects.Invoke(shotFeedback, new object[] { (float)nextRenderSeconds });
+            Require(!trail.enabled, "The old trace must have expired while the reply was delayed.");
             VerifyHitFeedback(client, shot);
-            LineRenderer trail = client.transform.Find("BulletTrail").GetComponent<LineRenderer>();
-            Require(Vector3.Distance(trail.GetPosition(0), clickPosition) < POSITION_TOLERANCE_METERS,
-                "The shot trail must start at the click-time muzzle, even after the shooter moves.");
-            Debug.Log($"PASS local fire: immediate recoil, a second click during recovery, return to aim, and captured muzzle. Sample kick {firstKick:F2}°.");
+            Require(!client.GetComponentsInChildren<LineRenderer>().Any(line => line.name == "BulletTrail" && line.enabled),
+                "Confirmed hits must not replay a delayed muzzle trace.");
+            Debug.Log($"PASS local fire: rendered and transmitted muzzle coincide, followed by recoil, a second click and return to aim. Sample kick {firstKick:F2}°.");
         }
 
         private static void VerifyHitFeedback(SyncTestClient client, object shot)
@@ -676,15 +789,28 @@ namespace DeathWish.Client.Editor
             }
 
             const string PLAYER = "Raycast hit player 8 at (0.00, 1.20, 3.00), 3.00 m";
+            object worldFeedback = GetField<object>(client, "_feedback");
+            worldFeedback.GetType().GetMethod("Clear").Invoke(worldFeedback, null);
+            MeshRenderer[] ActiveImpacts() => client.GetComponentsInChildren<MeshRenderer>()
+                .Where(renderer => renderer.name == "BulletImpact" && renderer.enabled).ToArray();
             Invoke(client, "ApplyShotResult", PLAYER + " [Head]");
             Receive("Raycast miss");
+            Receive("Raycast rejected: muzzle obstructed");
+            Require(ActiveImpacts().Length == 0, "Unpaired, missed and obstructed shots must not burst.");
             Receive("Raycast hit terrain at (0.00, 0.00, 3.00), 3.00 m");
-            Require(!marker.gameObject.activeSelf, "Unpaired results, terrain and misses must leave the marker hidden.");
+            MeshRenderer terrainImpact = ActiveImpacts().Single();
+            Require(terrainImpact.GetComponent<MeshFilter>().sharedMesh.vertexCount > 12,
+                "A confirmed terrain hit must draw the three-dimensional impact mesh.");
+            Receive(PLAYER + " [Protected]");
+            Require(!marker.gameObject.activeSelf, "Unpaired results, terrain, protected targets and misses must leave the marker hidden.");
             Receive(PLAYER + " [Body]");
             Image[] strokes = marker.GetComponentsInChildren<Image>();
             Require(marker.gameObject.activeInHierarchy && strokes.Length == 4 && strokes.All(s => s.color == Color.white),
                 "A confirmed body hit must display four white strokes.");
             Receive(PLAYER + " [Head]");
+            Require(ActiveImpacts().Length == 4, "Closely spaced confirmed hits must keep their individual bursts.");
+            worldFeedback.GetType().GetMethod("Update").Invoke(worldFeedback, new object[] { Time.unscaledTime + 1f });
+            Require(ActiveImpacts().Length == 0, "The fragments must disappear when their lifetime ends.");
             Require(strokes.All(s => s.color.r > 0.9f && s.color.g < 0.5f && s.color.b < 0.5f),
                 "A head hit immediately after a body hit must switch the marker to red.");
 
@@ -725,6 +851,9 @@ namespace DeathWish.Client.Editor
             Invoke(client, "QueueRemoteShot", new ShotFired(REMOTE_ID, 1_450_000), ARRIVAL_SECONDS);
             Render(client, ARRIVAL_SECONDS);
             Require(Vector3.Angle(rest, muzzle.forward) > 1f, "An overdue live shot must still be shown on arrival.");
+            Require(client.GetComponentsInChildren<LineRenderer>().Any(line => line.name == "BulletTrail" && line.enabled &&
+                Vector3.Distance(line.GetPosition(0), muzzle.position) < POSITION_TOLERANCE_METERS),
+                "A remote event must draw a directional trace from the muzzle of the visible pose.");
             Render(client, ARRIVAL_SECONDS + 0.035);
             float firstPeak = Vector3.Angle(rest, muzzle.forward);
             Render(client, ARRIVAL_SECONDS + 0.081);

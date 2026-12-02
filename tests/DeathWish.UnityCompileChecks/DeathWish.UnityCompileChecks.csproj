@@ -12,6 +12,7 @@
     <Compile Include="../../integrations/Unity/SyncTestClient.Barriers.cs" />
     <Compile Include="../../integrations/Unity/BarrierWorldView.cs" />
     <Compile Include="../../integrations/Unity/RaycastFeedback.cs" />
+    <Compile Include="../../integrations/Unity/BulletImpact.cs" />
     <Compile Include="../../integrations/Unity/PrototypePostProcess.cs" />
     <Compile Include="../../integrations/Unity/CrosshairHitFeedback.cs" />
     <Compile Include="../../integrations/Unity/CombatAudio.cs" />

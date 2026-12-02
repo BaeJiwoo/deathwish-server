@@ -19,7 +19,7 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 1 | EchoRequest | Client to server | Strict UTF-8 text, no BOM added |
 | 2 | EchoResponse | Server to client | Same text as request |
 | 3 | JoinRoomRequest | Client to server | RoomId: signed int32, big-endian, followed by an optional animation flag |
-| 4 | JoinRoomResponse | Server to client | Requested RoomId: signed int32, big-endian; result: byte |
+| 4 | JoinRoomResponse | Server to client | Assigned room on success or requested room on failure (signed int32, big-endian), followed by a result byte |
 | 5 | JoinAck | Server to client | RoomId, PlayerId, ServerTick, spawn X/Y/Z |
 | 6 | MoveInput | Client to server | Sequence: uint32; direction X/Z: float32 |
 | 7 | WorldSnapshot | Server to client | RoomId, ServerTick, player count, complete player states |
@@ -37,8 +37,9 @@ Maximum payload length is 4096 bytes for ordinary messages. Server-to-client Wor
 | 25 | LocomotionWorldSnapshot | Server to mode 6, 7 or 8 client | CombatWorldSnapshot layout with movement mode in the gait state byte |
 | 26 | DamageTaken | Server to the hit player in mode 7 or 8 | Victim life (uint32) and world yaw toward the shooter (int16 centidegrees), both big-endian |
 | 30 | CombatScore | Server to the scored player in mode 8 | Three big-endian int32 totals: kills, deaths and assists |
+| 31 | RenderedMuzzleRay | Client to server | 60 bytes. The complete message 23 payload, followed at bytes 48–59 by the muzzle position relative to the displayed shooter's feet (X, Y, Z in world axes, big-endian float32 meters). |
 
-The server processes one queued action per player per fixed tick in arrival order. A grounded jump applies an upward impulse targeting a 1.8 m rise under positive room gravity. The server casts up to 100 m from the authoritative foot position plus camera offset (maximum 8 m), excluding the requesting body.
+The server processes one queued action per player per fixed tick in arrival order. A grounded jump applies an upward impulse targeting a 1.8 m rise under positive room gravity. For message 31 the camera selects a point under the crosshair, then the server resolves the shot from the muzzle. Mode 8 (scored combat) also uses muzzle-based shots for messages 9 and 23, estimating the missing socket from aim and stance. Other legacy modes keep their camera rays. The maximum camera offset from the shooter's feet is 8 m.
 
 Example request for `Hi`: `00 02 01 48 69`. Response: `00 02 02 48 69`.
 LF, CR, and NUL are valid payload characters. Unknown types, incorrect direction, invalid UTF-8, or oversized lengths close the connection. Oversized lengths are rejected after reading the header, before allocating the body. Incomplete frames at disconnect are discarded; the client reports truncated responses as errors.
@@ -47,19 +48,20 @@ LF, CR, and NUL are valid payload characters. Unknown types, incorrect direction
 
 The shared codec and server handler support room joins. The server associates each request with
 the receiving handler's session, calls RoomManager.Join, and responds on the same connection.
-MockClient exposes `JoinRoomAsync(int roomId, CancellationToken)` and the `/join <roomId>` console command.
+MockClient exposes `JoinRoomAsync(int roomId, CancellationToken)` and the `/join <roomId>` console command. Use `/join 0` to exercise the same room selection as the Unity main menu.
 Existing Echo frames are unchanged. Older endpoints do not support message IDs 3 and 4.
 
 | Message | Payload offset | Size | Field |
 | --- | --- | --- | --- |
-| JoinRoomRequest | 0 | 4 bytes | RoomId |
-| JoinRoomRequest | 4 | 1 optional byte | Snapshot mode: `1` for bone poses, `2` for gait, `3` for gait with camera aim, `4` for aimed gait plus remote shot events, `5` for combat, `6` for combat with locomotion modes, or `7` to also receive private incoming damage directions. Modes 4 through 7 receive remote shot events |
-| JoinRoomResponse | 0 | 4 bytes | Requested RoomId, including on failure |
+| JoinRoomRequest | 0 | 4 bytes | Zero for automatic matchmaking or a positive room ID |
+| JoinRoomRequest | 4 | 1 optional byte | Snapshot mode: `1` for bone poses, `2` for gait, `3` for gait with camera aim, `4` for aimed gait plus remote shot events, `5` for combat, `6` for combat with locomotion, `7` to add private incoming damage bearings, or `8` to add personal K/D/A. Modes 4 through 8 receive remote shot events |
+| JoinRoomResponse | 0 | 4 bytes | Positive assigned room ID on success. On failure the server echoes the requested value, including zero for automatic matchmaking |
 | JoinRoomResponse | 4 | 1 byte | RoomJoinResult |
 
 The request has four payload bytes for positional snapshots or five bytes to opt into animation. The response has five payload bytes in both cases.
-RoomId ranges from 1 to 2147483647. It names the requested room, not the session's current room.
-The request contains no SessionId; the server will identify the sender from its connection.
+Room IDs range from 1 to 2147483647. A request of zero selects automatic matchmaking. The server identifies the sender from its connection.
+
+TCP accept reserves one seat for up to 10 seconds. The server fills ordinary rooms in ascending ID order and uses the configured practice room last. Each room has ten seats shared by admitted humans, practice bots and pending reservations. The world starts sending data after a join request confirms the snapshot mode. An explicit room request releases the preliminary seat and attempts the selected room atomically. A client confirming after its reservation expires can still take any available seat. Disconnect releases the seat. Echo-only connections never create world players.
 
 | Result | Value | Meaning |
 | --- | --- | --- |
@@ -68,12 +70,12 @@ The request contains no SessionId; the server will identify the sender from its 
 | RoomNotFound | 2 | Positive room ID does not identify an existing room |
 | AlreadyInAnotherRoom | 3 | Admission refused; existing membership is retained |
 | WorldUnavailable | 4 | World admission capacity is exhausted, or server/world shutdown has begun |
+| RoomFull | 5 | The requested room is full, or automatic matchmaking found no seat |
 
 The result code conveys success or failure; there is no separate boolean or free-text reason.
 SessionUnavailable does not guarantee that an already closed connection can receive a response.
 These explicit byte values are shared by server and client; do not renumber them.
-Value 4 is added in Stage 4 without changing frame layouts or values 0 through 3. Older codecs
-reject this new result as unknown; rebuild/deploy the shared protocol with both endpoints.
+Deploy the updated shared protocol and networking DLL together for automatic matchmaking. Earlier clients can still request a positive room ID but do not recognize result 5.
 WorldUnavailable leaves the connection open and creates no room membership or player for a new
 request. The client may retry after capacity becomes available; no retry interval is specified.
 
@@ -83,6 +85,7 @@ Repeated same-room requests retain the original connection's snapshot format and
 before processing prevents admission or queues its cleanup; it does not require an acknowledgement.
 After player creation, Stage 5 sends JoinAck as specified below.
 
+Automatic scored combat request: `00 05 03 00 00 00 00 08`. All rooms full: `00 05 04 00 00 00 00 05`. The connection may retry after a seat opens.
 Room 1 request: `00 04 03 00 00 00 01`.
 Room 1 bone pose request: `00 05 03 00 00 00 01 01`. Room 1 gait request: `00 05 03 00 00 00 01 02`. Room 1 gait and camera aim request: `00 05 03 00 00 00 01 03`. Room 1 with shot events: `00 05 03 00 00 00 01 04`.
 Room 1 success: `00 05 04 00 00 00 01 00`.
@@ -90,7 +93,7 @@ Room 99 not found: `00 05 04 00 00 00 63 02`.
 Room 1 world unavailable: `00 05 04 00 00 00 01 04`.
 
 Encoders return complete frames; decoders accept payloads only. Both validate room IDs and result codes.
-Wrong payload lengths, nonpositive room IDs, and unknown result bytes throw InvalidDataException;
+Wrong payload lengths, negative requested room IDs, zero successful assigned room IDs, and unknown result bytes throw InvalidDataException;
 null payload arrays throw ArgumentNullException. PacketReader checks framing and known message IDs;
 the message-specific codec checks payload contents and the endpoint checks direction.
 Malformed room messages close the connection, while valid admission
@@ -171,11 +174,11 @@ The final damaging shooter earns one kill and the victim one death. Each other p
 
 A confirmed player hit also produces one private message 26 when the victim uses mode 7 or 8 and the incoming direction has a horizontal component. The yaw points from the victim toward the shooter, using their positions at the same time as hit detection. If their horizontal positions coincide, the server uses the reverse shot direction. A purely vertical shot at that same horizontal position still deals damage. The receiver matches the life number against its own health record, then subtracts the current camera yaw each rendered frame to place the indicator. Health values still arrive in snapshots.
 
-On each accepted camera ray (message 9 or 23), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other player in modes 4 through 8 already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
+On each accepted shot (message 9, 23 or 31), the server sends the shooter's hit or miss result privately in message 10. It sends one reliable message 21 to each other player in modes 4 through 8 already admitted in the same room. Either a hit or a miss triggers this event. The source player ID occupies bytes 0–7 and the server simulation timestamp occupies bytes 8–15. The timestamp uses the same clock as message 20. Shot events use the ordered output queue separately from coalesced world snapshots. Joining or reconnecting starts a fresh subscription.
 
 The shooter captures the camera ray and visible muzzle before applying its local recoil. Observers use the event to animate the shooter's upper body and rifle. The server owns raycasts throughout.
 
-The server tests the camera ray up to 100 m against map geometry and other players' posed boxes. The nearest intersection determines the report. The head box yields `Head`; the torso and limbs yield `Body`. Message 10 carries one UTF-8 report per accepted shot. Examples:
+For message 31 the server uses the shooter's rewound feet and the captured muzzle offset to place the start of the damaging shot. A clear view from the shoulder camera can still produce a hit on cover in front of the rifle. The maximum weapon range is 100 m. A hit on the head box yields `Head`, while hits on the torso and limbs yield `Body`. Message 10 carries one UTF-8 report per accepted shot.
 
 ```text
 Raycast hit player 2 at (0.00, 1.64, 2.00), 4.00 m [Head]
@@ -422,11 +425,16 @@ The server applies 25 damage to the nearest living player hit by a shot. At zero
 
 ### Render-time hit detection
 
-Unity captures message 23 from the same camera and snapshot interpolation sample used for the click. It queues the complete request before local recoil. Install the updated server before using this Unity client. Existing clients can still send message 9 for a current-state ray.
+Unity captures message 31 from the camera, visible muzzle and snapshot interpolation sample used for the click. The camera and muzzle offsets share the same displayed foot position. Install the updated server before using this Unity client. Existing clients can still send message 9 for a current-state camera ray or message 23 for a rewound camera ray.
 
 The three positive times satisfy `first <= rendered <= second`. Unity uses identical timestamps when displaying a snapshot endpoint. The server requires published endpoints from the current shooter's life. A future endpoint, a render time older than 250 ms at processing, a bracket wider than 300 ms or unavailable shooter history receives a private message 10 containing `Raycast rejected: render time unavailable`. The server broadcasts message 21 only for accepted shots. Malformed wire lengths and unordered timestamps are protocol errors.
 
+Message 31 requires a finite muzzle offset within 3 m of the feet. The world checks the socket against the rewound chest, adjusted for crouch. Reach is limited to 1.35 m from the chest, 0.75 m perpendicular to the aim and 0.30 m behind it. A failed reach check returns `Raycast rejected: muzzle outside rifle reach`.
+
+Before firing, the server sweeps a 3.5 cm radius from the chest to the muzzle and for another 8 cm ahead of the muzzle along the aim direction. Terrain or another player's active barrier in either segment returns one private message 10 with `Raycast rejected: muzzle obstructed`. This consumes the pending request. It deals no damage and sends no shot event to observers. The shooter's own barrier allows firing. With enough clearance, the server measures hit distances from the captured muzzle, or the estimated muzzle for older scored-combat clients. Cover farther downrange still receives a normal impact.
+
 Each player retains eight compact pose records from the room's 10 Hz snapshot stream. The server uses the two requested frames even when an intermediate snapshot was skipped by the client. It interpolates the shooter's feet and each eligible target's feet and bone orientations, rebuilds the oriented boxes along the rig, and tests them against the ray and static terrain. The nearest unobstructed hit applies damage to the current life. Death clears that player's history. Respawn and new admission start fresh. All queries run on the world loop without moving live physics bodies.
+
 ## Summoned barriers
 
 After JoinAck, barrier-capable clients send an empty `SubscribeBarriers` request (type 27). The server sends the complete current room roster and replaces it after any change. This subscription works independently of the requested player snapshot format. Only subscribed players can request or receive barriers.

@@ -102,7 +102,7 @@ namespace DeathWish.Client
         internal void SetHealth(byte health)
         {
             float injury = Mathf.Clamp01(1f - health / (float)GaitPlayer.MAX_HEALTH);
-            if (_injury == injury)
+            if (_vignette == null || _injury == injury)
             {
                 return;
             }
@@ -186,14 +186,23 @@ namespace DeathWish.Client
             SetHealth(GaitPlayer.MAX_HEALTH);
             foreach (Image arc in _arcs)
             {
-                arc.gameObject.SetActive(false);
+                if (arc != null)
+                {
+                    arc.gameObject.SetActive(false);
+                }
             }
         }
 
         internal void Dispose()
         {
-            Object.Destroy(_vignette.gameObject);
-            Object.Destroy(_ring.gameObject);
+            if (_vignette != null)
+            {
+                Object.Destroy(_vignette.gameObject);
+            }
+            if (_ring != null)
+            {
+                Object.Destroy(_ring.gameObject);
+            }
             Object.Destroy(_sprite);
             Object.Destroy(_texture);
         }

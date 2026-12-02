@@ -25,6 +25,7 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
         if (Session is null)
         {
             Session = _sessions.Register(context.Channel);
+            _rooms.ReserveMatch(Session);
             Console.WriteLine($"Connected [{Session.SessionId}]: {context.Channel.RemoteAddress}");
         }
 
@@ -72,6 +73,7 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
                 return;
             case MessageType.CameraRay:
             case MessageType.RenderedCameraRay:
+            case MessageType.RenderedMuzzleRay:
                 CameraRay ray = ActionCodec.DecodeRay(type, payload);
                 if (Session is not null)
                 {

@@ -78,7 +78,8 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/HeldRifleArt') -Desti
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/CombatSounds.meta') -Destination (Join-Path $destination 'Resources') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Resources/CombatSounds') -Destination (Join-Path $destination 'Resources') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SyncTestClient.cs') -Destination $destination -Force
-foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'PrototypePostProcess.cs', 'PrototypePostProcess.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
+foreach ($file in @('RaycastFeedback.cs', 'RaycastFeedback.cs.meta', 'BulletImpact.cs', 'BulletImpact.cs.meta',
+    'PrototypePostProcess.cs', 'PrototypePostProcess.cs.meta', 'ShoulderCameraSettings.cs', 'ShoulderCameraSettings.cs.meta',
     'CrosshairHitFeedback.cs', 'CrosshairHitFeedback.cs.meta',
     'CombatAudio.cs', 'CombatAudio.cs.meta', 'DamageScreenFeedback.cs', 'DamageScreenFeedback.cs.meta',
     'DamageVignetteGraphic.cs', 'DamageVignetteGraphic.cs.meta',

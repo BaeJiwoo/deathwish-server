@@ -26,14 +26,24 @@ public readonly struct ShotViewTime
 
 public readonly struct CameraRay
 {
+    public const float BARREL_RADIUS_METERS = 0.035f;
+    public const float MUZZLE_CLEARANCE_METERS = 0.08f;
     private const float MAX_CAMERA_OFFSET_METERS = 8f;
+    private const float MAX_MUZZLE_OFFSET_METERS = 3f;
     public Vector3 Offset { get; }
     public Vector3 Direction { get; }
     public ShotViewTime? ViewTime { get; }
+    public Vector3? MuzzleOffset { get; }
 
     public CameraRay(Vector3 offset, Vector3 direction) : this(offset, direction, null) { }
 
-    public CameraRay(Vector3 offset, Vector3 direction, ShotViewTime? viewTime)
+    public CameraRay(Vector3 offset, Vector3 direction, ShotViewTime? viewTime) : this(offset, direction, viewTime, null) { }
+
+    /// <summary>Both offsets use world axes relative to the rendered feet. A captured muzzle requires a render time.</summary>
+    public CameraRay(Vector3 offset, Vector3 direction, ShotViewTime? viewTime, Vector3 muzzleOffset)
+        : this(offset, direction, viewTime, (Vector3?)muzzleOffset) { }
+
+    internal CameraRay(Vector3 offset, Vector3 direction, ShotViewTime? viewTime, Vector3? muzzleOffset)
     {
         float length = direction.Length();
         if (!(offset.LengthSquared() <= MAX_CAMERA_OFFSET_METERS * MAX_CAMERA_OFFSET_METERS) ||
@@ -48,6 +58,12 @@ public readonly struct CameraRay
             throw new InvalidDataException("Invalid shot render interval.");
         }
         ViewTime = viewTime;
+        if (muzzleOffset.HasValue && (!viewTime.HasValue ||
+            !(muzzleOffset.Value.LengthSquared() <= MAX_MUZZLE_OFFSET_METERS * MAX_MUZZLE_OFFSET_METERS)))
+        {
+            throw new InvalidDataException("Invalid rendered muzzle offset or missing render time.");
+        }
+        MuzzleOffset = muzzleOffset;
     }
 }
 
@@ -95,6 +111,7 @@ public static class ActionCodec
     private const int VECTOR_SIZE = 3 * sizeof(float);
     private const int RAY_SIZE = 2 * VECTOR_SIZE;
     private const int RENDERED_RAY_SIZE = RAY_SIZE + 3 * sizeof(long);
+    private const int MUZZLE_RAY_SIZE = RENDERED_RAY_SIZE + VECTOR_SIZE;
 
     private const int SHOT_EVENT_SIZE = 2 * sizeof(long);
     private const int DAMAGE_EVENT_SIZE = sizeof(uint) + sizeof(short);
@@ -147,11 +164,17 @@ public static class ActionCodec
 
     public static byte[] EncodeRay(CameraRay ray)
     {
-        var validated = new CameraRay(ray.Offset, ray.Direction, ray.ViewTime);
+        var validated = new CameraRay(ray.Offset, ray.Direction, ray.ViewTime, ray.MuzzleOffset);
         int size = ray.ViewTime.HasValue ? RENDERED_RAY_SIZE : RAY_SIZE;
+        MessageType type = ray.ViewTime.HasValue ? MessageType.RenderedCameraRay : MessageType.CameraRay;
+        if (ray.MuzzleOffset.HasValue)
+        {
+            size = MUZZLE_RAY_SIZE;
+            type = MessageType.RenderedMuzzleRay;
+        }
         var frame = new byte[PacketCodec.HEADER_SIZE + size];
         frame[1] = (byte)size;
-        frame[2] = (byte)(ray.ViewTime.HasValue ? MessageType.RenderedCameraRay : MessageType.CameraRay);
+        frame[2] = (byte)type;
         WriteVector(frame.AsSpan(PacketCodec.HEADER_SIZE), validated.Offset);
         WriteVector(frame.AsSpan(PacketCodec.HEADER_SIZE + VECTOR_SIZE), validated.Direction);
         if (ray.ViewTime is ShotViewTime time)
@@ -161,6 +184,10 @@ public static class ActionCodec
             BinaryPrimitives.WriteInt64BigEndian(times.Slice(sizeof(long)), time.ToMicroseconds);
             BinaryPrimitives.WriteInt64BigEndian(times.Slice(2 * sizeof(long)), time.RenderMicroseconds);
         }
+        if (ray.MuzzleOffset is Vector3 muzzle)
+        {
+            WriteVector(frame.AsSpan(PacketCodec.HEADER_SIZE + RENDERED_RAY_SIZE), muzzle);
+        }
         return frame;
     }
 
@@ -169,18 +196,24 @@ public static class ActionCodec
     public static CameraRay DecodeRay(MessageType type, byte[] payload)
     {
         ShotViewTime? time = null;
-        if (type == MessageType.RenderedCameraRay && payload.Length == RENDERED_RAY_SIZE)
+        Vector3? muzzle = null;
+        if ((type == MessageType.RenderedCameraRay && payload.Length == RENDERED_RAY_SIZE) ||
+            (type == MessageType.RenderedMuzzleRay && payload.Length == MUZZLE_RAY_SIZE))
         {
             ReadOnlySpan<byte> times = payload.AsSpan(RAY_SIZE);
             time = new ShotViewTime(BinaryPrimitives.ReadInt64BigEndian(times),
                 BinaryPrimitives.ReadInt64BigEndian(times.Slice(sizeof(long))),
                 BinaryPrimitives.ReadInt64BigEndian(times.Slice(2 * sizeof(long))));
+            if (type == MessageType.RenderedMuzzleRay)
+            {
+                muzzle = ReadVector(payload.AsSpan(RENDERED_RAY_SIZE));
+            }
         }
         else if (type != MessageType.CameraRay || payload.Length != RAY_SIZE)
         {
             throw new InvalidDataException("Invalid ray length.");
         }
-        return new CameraRay(ReadVector(payload), ReadVector(payload.AsSpan(VECTOR_SIZE)), time);
+        return new CameraRay(ReadVector(payload), ReadVector(payload.AsSpan(VECTOR_SIZE)), time, muzzle);
     }
 
     public static byte[] EncodeResult(string message)

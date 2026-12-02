@@ -17,6 +17,14 @@ internal sealed class WorldCommandQueue
     internal int AdmissionCount { get { lock (_sync) return _admissions.Count; } }
     internal bool IsAccepting { get { lock (_sync) return _accepting; } }
 
+    internal bool HasAdmissionCapacity(int reservedSeats)
+    {
+        lock (_sync)
+        {
+            return _accepting && _admissions.Count + reservedSeats < _capacity;
+        }
+    }
+
     internal WorldCommandQueue(int capacity, TimeProvider? timeProvider = null)
     {
         if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity));

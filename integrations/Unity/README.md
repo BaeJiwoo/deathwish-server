@@ -1,6 +1,6 @@
 # Unity integration and SyncTestScene
 
-The server owns movement, gravity, collisions, jumps and raycasts. The Unity client renders server snapshots, captures input and displays the result of each camera raycast. For the complete local run with the server, MockClient and Unity, follow the [server README](../../README.md).
+The server owns movement, gravity, collisions, jumps and raycasts. The `deathwish-client` game starts in `MainMenu`. Select **매치 시작** to join and use **Esc** for the in-game menu. The instructions below cover the standalone `SyncTestScene` diagnostic template installed into a separate Unity project. For the game client, follow the [server test guide](../../docs/Testing.md).
 
 ## Console
 
@@ -29,22 +29,20 @@ The installer builds and copies the .NET Standard 2.1 protocol/Core assemblies, 
 
 Keep Active Input Handling set to **Input Manager (Old)** or **Both**. The client uses the existing Mouse X/Y axes, and Canvas navigation uses Horizontal, Vertical, Submit and Cancel. The installer removes the old invalid `com.unity.modules.inputlegacy` reference. Do not import duplicate protocol/Core source or assemblies elsewhere in Assets.
 
-The scene tracked in the client repository starts with port `17779`. On first installation into another project, the server's scene template starts with `7777`. Enter the port printed by the running server before connecting.
+On first installation into a separate Unity project, the diagnostic scene defaults to port `7777`. Enter the port printed by the running server before connecting.
 
-## Scene and controls
+## Standalone diagnostic scene and controls
 
 Open **Assets/DeathWishMovement/Scenes/SyncTestScene.unity** before entering Play mode. Opening an arbitrary empty scene no longer creates a test screen. The supplied scene already contains a Camera, Canvas, EventSystem and SyncTestController. Canvas text, input fields, buttons, serialized controller references and button events can be edited in the Inspector before Play; there is no runtime or editor scene/UI factory.
 
 1. For the server example above, enter host `127.0.0.1`, port `17779` and room `2` in Game view. Click **Connect and join**.
 2. Read **My server position (m)**, Player ID, Tick and Players on the Canvas. Before admission, position is `--`.
 3. The Game view shows the local player in blue and remote players in yellow. With animation enabled and the client’s Bob model installed, both use the ShooterPack walk clip. With two rooms configured, room 2 loads the PhysicsLab terrain and room 1 loads Atrium. The client picks the map from the map ID in JoinAck and warns in the status line when its copy differs from the server's (checksum mismatch); rerun Install.ps1 in that case.
-4. Click **Capture input**. Move with WASD and look with the mouse. Hold Left Shift to sprint or Left Ctrl to crouch. Press Left Alt to dash in the movement direction (camera heading at rest), and Space to jump while standing on the ground. The default right-shoulder camera places the player on the left. Press Q or click **Shoulder** in the settings panel to switch sides. Turn the camera while standing or strafing. The body follows camera yaw, and the upper body aligns the equipped AR muzzle with the camera forward vector. Aim with the center crosshair and left-click. The local rifle and upper body recoil immediately. Another Unity client in the same room sees the shot after the server processes it, including when it misses. The server result appears below the crosshair at the bottom of the screen and in the Unity Console. Esc or focus loss restores the panel.
-3. The Game view shows the local player in blue and remote players in yellow. With animation enabled and the client’s Bob model installed, both use the ShooterPack walk clip. With two rooms configured, room 2 loads the PhysicsLab terrain and room 1 loads the flat map.
-4. Click **Capture input**. Move with WASD, look with the mouse and jump with Space while grounded. The default right-shoulder camera places the player on the left. Press Q to summon a barrier in the horizontal direction of the camera. Press V or click **Shoulder** in the settings panel to switch sides. Turn the camera while standing or strafing. The body follows camera yaw, and the upper body aligns the equipped AR muzzle with the camera forward vector. Aim with the center crosshair and left-click. The local rifle and upper body recoil immediately. Another Unity client in the same room sees the shot after the server processes it, including when it misses. The server result appears below the crosshair at the bottom of the screen and in the Unity Console. Esc or focus loss restores the panel.
-5. A local shot draws a tracer after the server responds. Terrain hits flash orange and player hits flash red. A miss draws the tracer to the 100 m range limit. Enable **Gizmos** in Scene view to inspect the ray and hit point for four seconds, alongside the existing player ID and coordinate labels.
+4. Click **Capture input**. Move with WASD, look with the mouse, sprint with Left Shift, crouch with Left Ctrl, dash with Left Alt, and jump with Space while grounded. Press Q to summon a barrier, C to switch between first and third person, V to switch shoulders in third person, and left-click to shoot. Esc or focus loss restores the diagnostic panel.
+5. Aim at a wall and move forward until Bob brings his rifle in. Clicking in that pose should produce no shot or recoil. Step back and click again. The tracer should start at the visible barrel and the shot should hit the wall. Other clients should see and hear the second shot. Enable **Gizmos** in Scene view to inspect its captured muzzle and impact.
 6. Press Esc and edit **Side**, **Height** or **Back** in meters. Confirm the field with Enter or by moving focus. The settings persist and work with either shoulder. Game view follows the interpolated marker over 100 ms and shortens the camera distance near walls.
 
-Add the scene to your build profile if building a standalone client. Scene-view Gizmos are editor-only.
+A standalone diagnostic build needs `SyncTestScene`. When building the full game from `deathwish-client`, enable both `MainMenu` (first) and `SyncTestScene` (second) in Build Profiles. Scene-view Gizmos are editor-only.
 
 For a two-player check, join room 2 from both clients and move the console player. With **Use Server Animation** enabled, watch the remote Bob walk in Unity. The server supplies position, gait, travel heading and camera aim. Two Unity clients in the same room can observe each other turn and look up or down while stationary. Bob’s Animator plays the local ShooterPack walk clip with root motion disabled. Stop the console player, then disconnect and verify that Bob disappears and the player count drops. See [the server test guide](../../docs/Testing.md) for the full sequence.
 

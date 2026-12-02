@@ -196,7 +196,8 @@ internal static partial class AnimationWorldTests
             ShotViewTime whileActive = At(BarrierTime(world.CurrentTick));
             string prior = FireRendered(world, caster, Vector3.UnitY, direction, beforeCast);
             Require(prior.StartsWith("Raycast hit player") && Health() == 75, "A shot rendered before spawn can reach the target");
-            string shielded = FireRendered(world, caster, Vector3.UnitY, direction, whileActive);
+            string shielded = FireRendered(world, caster, Vector3.UnitY, direction, whileActive,
+                Vector3.UnitY * 1.4f + direction * 0.7f);
             Require(shielded.StartsWith("Raycast hit player") && Health() == 50, "The owner's rendered shot passes through their own wall");
             Vector3 offsetBeyondWall = Vector3.UnitY + 2.2f * direction;
             string shoulder = FireRendered(world, caster, offsetBeyondWall, direction, whileActive);
@@ -215,13 +216,21 @@ internal static partial class AnimationWorldTests
             Require(BarrierRosters(target).All(roster => roster.All(entry => entry.OwnerId == a.PlayerId)),
                 "A second player's barrier cannot overlap the existing wall");
             direction = Vector3.Normalize(new Vector3(TargetFeet().X - a.X, 0, TargetFeet().Z - a.Z));
+            var muzzleInShield = new Vector3(0, 1.4f, wall.CenterZ - TargetFeet().Z);
+            const string OBSTRUCTED = "Raycast rejected: muzzle obstructed";
+            ShotViewTime closeRange = At(BarrierTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
+            string touching = FireRendered(world, target, Vector3.UnitY, -direction, closeRange, muzzleInShield);
+            Require(touching == OBSTRUCTED, $"An opponent's muzzle inside the active barrier cannot fire: {touching}");
             while (BarrierTime(world.CurrentTick) < wall.ExpiresAtMicroseconds)
             {
                 world.Tick(TICK_SECONDS);
             }
             long previousSnapshot = (world.CurrentTick - 1) / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT;
-            string recentlyEnded = FireRendered(world, target, Vector3.UnitY, -direction, At(BarrierTime(previousSnapshot)));
+            string recentlyEnded = FireRendered(world, target, Vector3.UnitY, -direction, At(BarrierTime(previousSnapshot)),
+                Vector3.UnitY * 1.4f - direction * 0.7f);
             Require(recentlyEnded.StartsWith("Raycast hit terrain") && Health() == 25, "Expired barriers still block opponents' shots rendered before expiry");
+            string touchingAtClick = FireRendered(world, target, Vector3.UnitY, -direction, At(BarrierTime(previousSnapshot)), muzzleInShield);
+            Require(touchingAtClick == OBSTRUCTED, "A now-expired barrier still obstructs the rifle when present at click time");
             Tick(world, TICKS_PER_SNAPSHOT);
             ShotViewTime afterExpiry = At(BarrierTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
             string clear = FireRendered(world, caster, Vector3.UnitY, direction, afterExpiry);

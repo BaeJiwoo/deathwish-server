@@ -69,6 +69,7 @@ internal static class AnimationProtocolTests
         VerifyShotWire();
         VerifyDamageTakenWire();
         VerifyRenderedRayWire();
+        VerifyMuzzleRayWire();
         Console.WriteLine("PASS animation wire opt-in, full 1024-player frame, fragmentation, immutable poses and malformed payloads");
     }
 
@@ -205,6 +206,39 @@ internal static class AnimationProtocolTests
             compatible.Players.Select(p => p.IsWalking).SequenceEqual(rows.Select(p => p.IsWalking)),
             "Legacy observers receive normal walking bits even when some actors crouch, sprint or dash");
         Console.WriteLine("PASS locomotion input, mode negotiation, packed snapshots, reserved flags and legacy combat frames");
+    }
+
+    private static void VerifyMuzzleRayWire()
+    {
+        var time = new ShotViewTime(100_000, 200_000, 150_000);
+        var camera = new Vector3(0.9f, 1.6f, -3.8f);
+        var muzzle = new Vector3(0.25f, 1.5f, 0.75f);
+        byte[] oldRay = ActionCodec.EncodeRay(new CameraRay(camera, Vector3.UnitZ, time));
+        byte[] frame = ActionCodec.EncodeRay(new CameraRay(camera, Vector3.UnitZ, time, muzzle));
+        byte[] payload = frame[PacketCodec.HEADER_SIZE..];
+        Require(frame[2] == 31 && payload.Length == 60 && oldRay[2] == 23 &&
+            payload.AsSpan(0, 48).SequenceEqual(oldRay.AsSpan(PacketCodec.HEADER_SIZE)) &&
+            payload.AsSpan(48).SequenceEqual(Convert.FromHexString("3E8000003FC000003F400000")),
+            "The muzzle ray appends the world-axis socket offset in network byte order");
+        var reader = new PacketReader();
+        reader.Feed(frame.AsSpan(0, frame.Length - 1), (_, _) => throw new Exception("Partial muzzle ray emitted"));
+        int received = 0;
+        reader.Feed(frame.AsSpan(frame.Length - 1), (type, bytes) =>
+        {
+            CameraRay decoded = ActionCodec.DecodeRay(type, bytes);
+            Require(decoded.MuzzleOffset == muzzle && decoded.Offset == camera &&
+                decoded.Direction == Vector3.UnitZ && decoded.ViewTime?.RenderMicroseconds == 150_000,
+                "The room receives the socket and camera for the same rendered shot");
+            received++;
+        });
+        Require(received == 1, "One complete muzzle frame is dispatched exactly once");
+        RequireInvalid(() => ActionCodec.DecodeRay(MessageType.RenderedCameraRay, payload), "Legacy timed ray rejects extra socket data");
+        RequireInvalid(() => ActionCodec.DecodeRay(MessageType.RenderedMuzzleRay, payload[..^1]), "Truncated muzzle offset");
+        RequireInvalid(() => ActionCodec.DecodeRay(MessageType.RenderedMuzzleRay, new byte[payload.Length + 1]), "Trailing muzzle ray data");
+        BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(48), BitConverter.SingleToInt32Bits(float.NaN));
+        RequireInvalid(() => ActionCodec.DecodeRay(MessageType.RenderedMuzzleRay, payload), "Nonfinite socket offset");
+        RequireInvalid(() => new CameraRay(camera, Vector3.UnitZ, time, Vector3.UnitX * 3.01f), "Out-of-reach muzzle");
+        RequireInvalid(() => new CameraRay(camera, Vector3.UnitZ, null, muzzle), "Captured socket requires its render time");
     }
 
     private static void VerifyRenderedRayWire()

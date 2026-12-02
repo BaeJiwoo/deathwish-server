@@ -47,6 +47,8 @@ public static class AnimationRig
     public const float WALK_DURATION_SECONDS = 1f;
     public const float CROUCH_DROP_METERS = 0.507f;
     public const float CROUCH_MOVING_DROP_METERS = 0.26f;
+    // The standing torso's bind center is 0.275 m above the pelvis at 0.92 m.
+    public const float STANDING_CHEST_HEIGHT_METERS = 1.195f;
     private const float HIP_HEIGHT_METERS = 0.92f;
     private const int LEFT_THIGH = 7;
     private const int RIGHT_THIGH = 9;

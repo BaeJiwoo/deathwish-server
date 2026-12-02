@@ -16,7 +16,7 @@ static class RoomProtocolTests
         }
         VerifyFraming(request, MessageType.JoinRoomRequest);
 
-        foreach (int roomId in new[] { 1, int.MaxValue })
+        foreach (int roomId in new[] { JoinRoomRequest.AUTO_ROOM_ID, 1, int.MaxValue })
         {
             byte[] encoded = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(roomId));
             Require(PacketCodec.DecodeJoinRoomRequest(encoded[3..]).RoomId == roomId, "Room ID boundary");
@@ -34,7 +34,15 @@ static class RoomProtocolTests
             Reject<InvalidDataException>(() => PacketCodec.DecodeJoinRoomRequest(new byte[length]));
         foreach (int length in new[] { 0, 4, 6 })
             Reject<InvalidDataException>(() => PacketCodec.DecodeJoinRoomResponse(new byte[length]));
-        foreach (int roomId in new[] { 0, -1, int.MinValue })
+        byte[] autoScore = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(JoinRoomRequest.AUTO_ROOM_ID, SnapshotMode.ScoredCombat));
+        Require(autoScore.SequenceEqual(new byte[] { 0, 5, 3, 0, 0, 0, 0, 8 }), "Automatic room selection preserves the requested snapshot mode");
+        VerifyFraming(autoScore, MessageType.JoinRoomRequest);
+        byte[] full = PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(JoinRoomRequest.AUTO_ROOM_ID, RoomJoinResult.RoomFull));
+        Require(full.SequenceEqual(new byte[] { 0, 5, 4, 0, 0, 0, 0, 5 }) &&
+            PacketCodec.DecodeJoinRoomResponse(full[3..]).Result == RoomJoinResult.RoomFull, "Unassigned full reply uses zero and wire result five");
+        Reject<InvalidDataException>(() => PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(0, RoomJoinResult.Success)));
+        Reject<InvalidDataException>(() => PacketCodec.DecodeJoinRoomResponse(new byte[5]));
+        foreach (int roomId in new[] { -1, int.MinValue })
         {
             Reject<InvalidDataException>(() => PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(roomId)));
             Reject<InvalidDataException>(() => PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(roomId, RoomJoinResult.Success)));
@@ -43,7 +51,7 @@ static class RoomProtocolTests
             Reject<InvalidDataException>(() => PacketCodec.DecodeJoinRoomRequest(payload[..4]));
             Reject<InvalidDataException>(() => PacketCodec.DecodeJoinRoomResponse(payload));
         }
-        foreach (byte result in new byte[] { 5, 255 })
+        foreach (byte result in new byte[] { 6, 255 })
         {
             Reject<InvalidDataException>(() => PacketCodec.EncodeJoinRoomResponse(new JoinRoomResponse(1, (RoomJoinResult)result)));
             Reject<InvalidDataException>(() => PacketCodec.DecodeJoinRoomResponse(new byte[] { 0, 0, 0, 1, result }));

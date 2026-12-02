@@ -24,6 +24,8 @@ namespace DeathWish.Client
         private const float MIN_PITCH_DEGREES = -65f;
         private const float MAX_PITCH_DEGREES = 75f;
         private const float CAMERA_CLEARANCE_METERS = 0.2f;
+        private const float FIRST_PERSON_EYE_HEIGHT_METERS = 1.62f;
+        private const float FIRST_PERSON_NEAR_CLIP_METERS = 0.025f;
         private const float STANDING_BODY_HALF_HEIGHT_METERS = 0.9f;
         private const float ZOOM_FOV_FACTOR = 0.6f;
         private const float ZOOM_TRANSITION_DEGREES_PER_SECOND = 180f;
@@ -67,6 +69,7 @@ namespace DeathWish.Client
         [SerializeField] private Text _positionText = null;
         [SerializeField] private Text _inputText = null;
         [SerializeField] private GameObject _connectionPanel = null;
+        [SerializeField] private bool _useMatchMenu = false;
         [SerializeField] private GameObject _aimHud = null;
         [SerializeField] private Text _shoulderLabel = null;
         [SerializeField] private Text _aimResult = null;
@@ -83,6 +86,8 @@ namespace DeathWish.Client
         private bool _hasSnapshot;
         private ShotViewTime? _renderedShotTime;
         private float _renderedLocalCrouchDropMeters;
+        private readonly RifleCoverQuery _rifleCover = new RifleCoverQuery();
+        private bool _localRifleBlocked;
         private readonly Dictionary<long, Transform> _markers = new Dictionary<long, Transform>();
         private readonly Dictionary<long, PositionGizmos> _positionGizmos = new Dictionary<long, PositionGizmos>();
         private readonly Dictionary<long, ServerCharacterView> _serverCharacters = new Dictionary<long, ServerCharacterView>();
@@ -91,6 +96,8 @@ namespace DeathWish.Client
         private Transform _viewCamera;
         private Camera _sceneCamera;
         private float _defaultFieldOfViewDegrees;
+        private float _defaultNearClipMeters;
+        private bool _isFirstPerson;
         private bool _isLeftShoulder;
         private GameObject _flatMap;
         private readonly Dictionary<byte, LoadedMap> _maps = new Dictionary<byte, LoadedMap>();
@@ -125,6 +132,7 @@ namespace DeathWish.Client
         private const int MAX_BUFFERED_ACTIONS = 16;
         private readonly Queue<ClientShot?> _actions = new Queue<ClientShot?>();
         private readonly Queue<ClientShot> _sentShots = new Queue<ClientShot>();
+        private ulong _nextLocalTraceId;
         // At most the visible room capacity times four pending shots across a render-delay window.
         private const int MAX_PENDING_VISUAL_SHOTS = 4096;
         private const double MAX_SHOT_WAIT_SECONDS = 0.5;
@@ -133,12 +141,14 @@ namespace DeathWish.Client
             new Queue<(ShotFired, double)>();
         private readonly Dictionary<long, double> _shotStarts = new Dictionary<long, double>();
         private readonly HashSet<long> _deferredShooters = new HashSet<long>();
+        private readonly HashSet<long> _firingThisFrame = new HashSet<long>();
         private RaycastFeedback _feedback;
         private CrosshairHitFeedback _hitFeedback;
         private DamageScreenFeedback _damageScreen;
         private CombatAudio _worldAudio;
         private DamageTaken? _nextDamage;
         private bool _hasFocus;
+        private bool _wantsCapture;
         private bool _isConfigured;
         private bool _isPracticeLaunch;
         private int _generation;
@@ -147,6 +157,9 @@ namespace DeathWish.Client
         public event Action<byte> LocalHealthChanged;
         public CombatScore LocalScore { get; private set; }
         public event Action<CombatScore> LocalScoreChanged;
+        public bool IsMatchReady => _playerId != 0;
+        public bool IsMatchPending => _isConnecting;
+        public string MatchStatus => _status;
 
         private void SetLocalScore(CombatScore score)
         {
@@ -175,7 +188,8 @@ namespace DeathWish.Client
 
         private void Awake()
         {
-            _isConfigured = _hostInput != null && _portInput != null && _roomInput != null &&
+            _isPracticeLaunch = Array.IndexOf(Environment.GetCommandLineArgs(), "-practice-ffa") >= 0;
+            _isConfigured = _useMatchMenu ? _aimHud != null : _hostInput != null && _portInput != null && _roomInput != null &&
                 _connectButton != null && _captureButton != null && _disconnectButton != null &&
                 _statusText != null && _sessionText != null && _positionText != null && _inputText != null;
             if (!_isConfigured)
@@ -186,6 +200,7 @@ namespace DeathWish.Client
             }
 
             _isLeftShoulder = PlayerPrefs.GetInt(SHOULDER_PREF, 0) != 0;
+            _isFirstPerson = PlayerPrefs.GetInt(ShoulderCameraSettings.FIRST_PERSON_PREF, 0) == 1;
             _shoulderCamera.Initialize();
             UpdateShoulderLabel();
             Shader feedbackShader = Resources.Load<Shader>("ShotFeedback");
@@ -198,6 +213,7 @@ namespace DeathWish.Client
             if (_sceneCamera != null)
             {
                 _defaultFieldOfViewDegrees = _sceneCamera.fieldOfView;
+                _defaultNearClipMeters = _sceneCamera.nearClipPlane;
                 if (FindAnyObjectByType<AudioListener>() == null)
                 {
                     _sceneCamera.gameObject.AddComponent<AudioListener>();
@@ -235,8 +251,7 @@ namespace DeathWish.Client
 
         private void Start()
         {
-            _isPracticeLaunch = Array.IndexOf(Environment.GetCommandLineArgs(), "-practice-ffa") >= 0;
-            if (_isConfigured && _isPracticeLaunch)
+            if (!_useMatchMenu && _isConfigured && _isPracticeLaunch)
             {
                 _hostInput.text = "127.0.0.1";
                 _portInput.text = PRACTICE_PORT.ToString(CultureInfo.InvariantCulture);
@@ -248,16 +263,11 @@ namespace DeathWish.Client
         /// <summary>Called by the scene's Connect button on Unity's main thread.</summary>
         public void Connect()
         {
-            if (!_isConfigured || !isActiveAndEnabled || _client != null || _isConnecting)
+            if (_useMatchMenu || !_isConfigured || !isActiveAndEnabled || _client != null || _isConnecting)
             {
                 return;
             }
 
-            _ = ConnectAsync();
-        }
-
-        private async Task ConnectAsync()
-        {
             string host = _hostInput.text.Trim();
             if (host.Length == 0 || !int.TryParse(_portInput.text, out int port) || port < 1 || port > MAX_PORT ||
                 !int.TryParse(_roomInput.text, out int room) || room <= 0)
@@ -266,7 +276,32 @@ namespace DeathWish.Client
                 RefreshView();
                 return;
             }
+            _ = ConnectAsync(host, port, room, port == PRACTICE_PORT && room == PRACTICE_ROOM_ID);
+        }
 
+        /// <summary>Begins one menu-requested match on the Unity main thread.</summary>
+        public void BeginMatch(string host, int port)
+        {
+            if (!_isConfigured || !isActiveAndEnabled || _client != null || _isConnecting)
+            {
+                return;
+            }
+            if (_isPracticeLaunch)
+            {
+                host = "127.0.0.1";
+                port = PRACTICE_PORT;
+            }
+            if (string.IsNullOrWhiteSpace(host) || port < 1 || port > MAX_PORT)
+            {
+                _status = "서버 주소와 포트(1–65535)를 확인해 주세요.";
+                return;
+            }
+            int room = _isPracticeLaunch ? PRACTICE_ROOM_ID : JoinRoomRequest.AUTO_ROOM_ID;
+            _ = ConnectAsync(host.Trim(), port, room, true);
+        }
+
+        private async Task ConnectAsync(string host, int port, int room, bool requestScores)
+        {
             _isConnecting = true;
             int generation = ++_generation;
             _cancellation = new CancellationTokenSource();
@@ -281,11 +316,15 @@ namespace DeathWish.Client
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     await client.ConnectAsync(host, port, timeout.Token);
-                    JoinRoomResponse response = port == PRACTICE_PORT && room == PRACTICE_ROOM_ID
+                    JoinRoomResponse response = requestScores
                         ? await client.JoinScoredCombatRoomAsync(room, timeout.Token)
                         : await client.JoinCombatFeedbackRoomAsync(room, timeout.Token);
                     if (response.Result != RoomJoinResult.Success)
                     {
+                        if (response.Result == RoomJoinResult.RoomFull)
+                        {
+                            throw new InvalidOperationException("입장할 수 있는 빈자리가 없습니다. 잠시 후 다시 시도해 주세요.");
+                        }
                         throw new InvalidOperationException("Join failed: " + response.Result);
                     }
 
@@ -351,7 +390,7 @@ namespace DeathWish.Client
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.Escape))
+            if (!_useMatchMenu && Input.GetKeyDown(KeyCode.Escape))
             {
                 ReleaseInput();
             }
@@ -361,6 +400,10 @@ namespace DeathWish.Client
             bool canControl = LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
             if (canControl)
             {
+                if (Input.GetKeyDown(KeyCode.C))
+                {
+                    TogglePerspective();
+                }
                 if (Input.GetKeyDown(KeyCode.V))
                 {
                     SwapShoulder();
@@ -423,7 +466,10 @@ namespace DeathWish.Client
 
         private void ApplyShotResult(string result)
         {
-            _statusText.text = _status = result;
+            if (!_useMatchMenu)
+            {
+                _statusText.text = _status = result;
+            }
             _latestRayResult = result;
             Debug.Log(result);
             if (_sentShots.Count == 0)
@@ -433,7 +479,7 @@ namespace DeathWish.Client
             ClientShot shot = _sentShots.Dequeue();
             if (RaycastFeedback.TryResolve(shot, result, out Vector3 origin, out Vector3 end, out ShotTarget target))
             {
-                _feedback?.Show(shot, origin, end, target, Time.unscaledTime);
+                _feedback?.ConfirmShot(shot, origin, end, target, Time.unscaledTime, _barrierView?.GetOwnedCollider(_playerId));
                 _hitFeedback?.Show(target, Time.unscaledTime);
             }
         }
@@ -786,6 +832,7 @@ namespace DeathWish.Client
             {
                 map.Root.SetActive(map == selected);
             }
+            Physics.SyncTransforms();
             bool isChecksumProvided = serverChecksum != 0;
             return selected == null || !isChecksumProvided || selected.Checksum == serverChecksum;
         }
@@ -938,21 +985,19 @@ namespace DeathWish.Client
 
         private void QueueLocalShot(Transform marker, double nowSeconds)
         {
-            if (!_renderedShotTime.HasValue)
+            if (!_renderedShotTime.HasValue || _localRifleBlocked)
             {
                 return;
             }
             // The ray and tracer refer to the visible muzzle at the instant of the click.
             ClientShot shot = CaptureShot(marker);
             _actions.Enqueue(shot);
+            _feedback?.ShowLocalTrace(shot, _barrierView?.GetOwnedCollider(_playerId), (float)nowSeconds);
             _worldAudio?.PlayShot(shot.TrailStart, true);
             if (_usesServerAnimation)
             {
+                // This frame still displays the captured barrel tip. RenderWorld applies recoil on the next frame.
                 _shotStarts[_playerId] = nowSeconds;
-                if (_serverCharacters.TryGetValue(_playerId, out ServerCharacterView character))
-                {
-                    character.BeginLocalShot();
-                }
             }
         }
 
@@ -973,6 +1018,7 @@ namespace DeathWish.Client
             }
 
             _deferredShooters.Clear();
+            _firingThisFrame.Clear();
             int count = _pendingVisualShots.Count;
             for (int index = 0; index < count; index++)
             {
@@ -985,7 +1031,7 @@ namespace DeathWish.Client
                 long id = pending.Shot.PlayerId;
                 // An event can precede the first visible bracket for this actor. Retain it briefly.
                 if (_deferredShooters.Contains(id) || !hasAnimation || !_positions.ContainsKey(id) ||
-                    !sample.TryGetPlayer(id, out AnimationFramePlayer previous, out AnimationFramePlayer next))
+                    !sample.TryGetPlayer(id, out _, out _))
                 {
                     _pendingVisualShots.Enqueue(pending);
                     continue;
@@ -1006,9 +1052,7 @@ namespace DeathWish.Client
                 {
                     // A late live notification starts a fresh kick on this frame.
                     _shotStarts[id] = nowSeconds;
-                    Vector3 feet = Vector3.Lerp(previous.Position, next.Position, sample.Fraction);
-                    float heightMeters = TrailOriginLocalMeters.y - RenderedCrouchDrop(previous.Gait, next.Gait, sample.Fraction);
-                    _worldAudio?.PlayShot(feet + Vector3.up * heightMeters, false);
+                    _firingThisFrame.Add(id);
                 }
                 _deferredShooters.Add(id);
             }
@@ -1018,21 +1062,28 @@ namespace DeathWish.Client
         {
             Vector3 offset = _viewCamera.position - marker.position;
             Vector3 forward = _sceneCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f)).direction;
-            var request = new CameraRay(new System.Numerics.Vector3(offset.x, offset.y, offset.z),
-                new System.Numerics.Vector3(forward.x, forward.y, forward.z), _renderedShotTime);
-            Vector3 trailStart;
-            if (!_serverCharacters.TryGetValue(_playerId, out ServerCharacterView character) ||
-                !character.TryGetMuzzlePosition(out trailStart))
+            var cameraOffset = new System.Numerics.Vector3(offset.x, offset.y, offset.z);
+            var direction = new System.Numerics.Vector3(forward.x, forward.y, forward.z);
+            var aim = new Ray(_viewCamera.position, forward);
+            if (_serverCharacters.TryGetValue(_playerId, out ServerCharacterView character) &&
+                character.TryGetMuzzlePosition(out Vector3 muzzle))
             {
-                trailStart = marker.TransformPoint(TrailOriginLocalMeters - Vector3.up * _renderedLocalCrouchDropMeters);
+                Vector3 relative = muzzle - marker.position;
+                var request = new CameraRay(cameraOffset, direction, _renderedShotTime,
+                    new System.Numerics.Vector3(relative.x, relative.y, relative.z));
+                return new ClientShot(request, aim, muzzle, ++_nextLocalTraceId);
             }
-            return new ClientShot(request, new Ray(_viewCamera.position, forward), trailStart);
+
+            // The diagnostic capsule has no weapon socket. Use its existing camera-ray request.
+            Vector3 fallback = marker.TransformPoint(TrailOriginLocalMeters - Vector3.up * _renderedLocalCrouchDropMeters);
+            return new ClientShot(new CameraRay(cameraOffset, direction, _renderedShotTime), aim, fallback, ++_nextLocalTraceId);
         }
 
         private void RenderWorld(double nowSeconds)
         {
             _renderedShotTime = null;
             _renderedLocalCrouchDropMeters = 0f;
+            _localRifleBlocked = false;
             if (_viewCamera == null)
             {
                 return;
@@ -1109,6 +1160,7 @@ namespace DeathWish.Client
 
             if (_playerId == 0)
             {
+                _sceneCamera.nearClipPlane = _defaultNearClipMeters;
                 var overview = new Vector3(15f, 32f, 22f);
                 var target = new Vector3(-5f, 2f, -5f);
                 _viewCamera.SetPositionAndRotation(overview, Quaternion.LookRotation(target - overview));
@@ -1117,6 +1169,17 @@ namespace DeathWish.Client
             Vector3 position = _markers.TryGetValue(_playerId, out Transform localMarker) ? localMarker.position : Vector3.zero;
             Quaternion yaw = Quaternion.Euler(0f, _yawDegrees, 0f);
             Quaternion orbit = Quaternion.Euler(_pitchDegrees, _yawDegrees, 0f);
+            _sceneCamera.nearClipPlane = _isFirstPerson ? FIRST_PERSON_NEAR_CLIP_METERS : _defaultNearClipMeters;
+            if (_serverCharacters.TryGetValue(_playerId, out ServerCharacterView localCharacter))
+            {
+                localCharacter.SetFirstPerson(_isFirstPerson);
+            }
+            if (_isFirstPerson)
+            {
+                float eyeHeightMeters = FIRST_PERSON_EYE_HEIGHT_METERS - _renderedLocalCrouchDropMeters;
+                _viewCamera.SetPositionAndRotation(position + Vector3.up * eyeHeightMeters, orbit);
+                return;
+            }
             float pivotHeightMeters = Mathf.Max(CAMERA_CLEARANCE_METERS, _shoulderCamera.HeightMeters - _renderedLocalCrouchDropMeters);
             Vector3 pivot = position + Vector3.up * pivotHeightMeters;
             float side = _isLeftShoulder ? -1f : 1f;
@@ -1171,20 +1234,6 @@ namespace DeathWish.Client
             {
                 marker.gameObject.SetActive(true);
             }
-            if (!_usesServerAnimation)
-            {
-                Transform body = marker.GetChild(0);
-                float halfHeightMeters = STANDING_BODY_HALF_HEIGHT_METERS - crouchDropMeters * 0.5f;
-                body.localPosition = Vector3.up * halfHeightMeters;
-                body.localScale = new Vector3(body.localScale.x, halfHeightMeters, body.localScale.z);
-                return;
-            }
-            if (!_serverCharacters.TryGetValue(id, out ServerCharacterView character))
-            {
-                character = new ServerCharacterView(marker, _boxMesh, isLocalPlayer ? _localMaterial : _remoteMaterial);
-                _serverCharacters.Add(id, character);
-            }
-
             float aimYawDegrees = _yawDegrees;
             float aimPitchDegrees = _pitchDegrees;
             if (!isLocalPlayer)
@@ -1196,10 +1245,49 @@ namespace DeathWish.Client
                 aimPitchDegrees = Mathf.Lerp(from.PitchCentidegrees, to.PitchCentidegrees, sample.Fraction) /
                     CENTIDEGREES_PER_DEGREE;
             }
-            double shotAgeSeconds = _shotStarts.TryGetValue(id, out double startSeconds)
-                ? nowSeconds - startSeconds : double.PositiveInfinity;
-            character.Apply(previous.Gait, next.Gait, sample.Fraction, sample.ServerTimeSeconds, aimYawDegrees,
-                aimPitchDegrees, shotAgeSeconds);
+            ServerCharacterView character = null;
+            if (_usesServerAnimation)
+            {
+                if (!_serverCharacters.TryGetValue(id, out character))
+                {
+                    character = new ServerCharacterView(marker, _boxMesh, isLocalPlayer ? _localMaterial : _remoteMaterial);
+                    _serverCharacters.Add(id, character);
+                }
+                double shotAgeSeconds = _shotStarts.TryGetValue(id, out double startSeconds)
+                    ? nowSeconds - startSeconds : double.PositiveInfinity;
+                character.Apply(previous.Gait, next.Gait, sample.Fraction, sample.ServerTimeSeconds, aimYawDegrees,
+                    aimPitchDegrees, shotAgeSeconds);
+            }
+            else
+            {
+                Transform body = marker.GetChild(0);
+                float halfHeightMeters = STANDING_BODY_HALF_HEIGHT_METERS - crouchDropMeters * 0.5f;
+                body.localPosition = Vector3.up * halfHeightMeters;
+                body.localScale = new Vector3(body.localScale.x, halfHeightMeters, body.localScale.z);
+            }
+            Vector3 direction = Quaternion.Euler(aimPitchDegrees, aimYawDegrees, 0f) * Vector3.forward;
+            if (character == null || !character.TryGetMuzzlePosition(out Vector3 muzzle))
+            {
+                muzzle = marker.position + Quaternion.Euler(0f, aimYawDegrees, 0f) *
+                    (TrailOriginLocalMeters - Vector3.up * crouchDropMeters);
+            }
+            Collider ownBarrier = _barrierView?.GetOwnedCollider(id);
+            Vector3 chest = marker.position + Vector3.up * (AnimationRig.STANDING_CHEST_HEIGHT_METERS - crouchDropMeters);
+            // Sample the unconstrained rifle every frame so a tucked barrel cannot clear its own obstruction.
+            bool blocked = _rifleCover.TryFind(chest, muzzle, direction, ownBarrier, out Vector3 contact, out Vector3 normal);
+            if (blocked)
+            {
+                character?.ApplyCoverPose(chest, contact, normal, direction);
+            }
+            if (isLocalPlayer)
+            {
+                _localRifleBlocked = blocked;
+            }
+            if (_firingThisFrame.Remove(id) && !blocked)
+            {
+                _feedback?.ShowRemoteTrace(muzzle, direction, ownBarrier, (float)nowSeconds);
+                _worldAudio?.PlayShot(muzzle, false);
+            }
         }
 
         private static float RenderedCrouchDrop(GaitPlayer previous, GaitPlayer next, float fraction)
@@ -1230,8 +1318,21 @@ namespace DeathWish.Client
 
         public void SwapShoulder()
         {
+            if (_isFirstPerson)
+            {
+                return;
+            }
             _isLeftShoulder = !_isLeftShoulder;
             PlayerPrefs.SetInt(SHOULDER_PREF, _isLeftShoulder ? 1 : 0);
+            PlayerPrefs.Save();
+            UpdateShoulderLabel();
+        }
+
+        /// <summary>Switches and saves the local camera perspective on Unity's main thread.</summary>
+        public void TogglePerspective()
+        {
+            _isFirstPerson = !_isFirstPerson;
+            PlayerPrefs.SetInt(ShoulderCameraSettings.FIRST_PERSON_PREF, _isFirstPerson ? 1 : 0);
             PlayerPrefs.Save();
             UpdateShoulderLabel();
         }
@@ -1240,7 +1341,8 @@ namespace DeathWish.Client
         {
             if (_shoulderLabel != null)
             {
-                _shoulderLabel.text = _isLeftShoulder ? "Shoulder: Left [V]" : "Shoulder: Right [V]";
+                _shoulderLabel.text = _isFirstPerson ? "First person [C]" :
+                    (_isLeftShoulder ? "Third person [C] · Left [V]" : "Third person [C] · Right [V]");
             }
         }
 
@@ -1271,7 +1373,22 @@ namespace DeathWish.Client
             Destroy(marker.gameObject);
         }
 
-        /// <summary>Called by the scene's Capture button on Unity's main thread.</summary>
+        /// <summary>Applies saved perspective and camera distances on the Unity main thread.</summary>
+        public void ApplyCameraOptions()
+        {
+            _shoulderCamera.ReloadDistances();
+            _isFirstPerson = PlayerPrefs.GetInt(ShoulderCameraSettings.FIRST_PERSON_PREF, 0) == 1;
+            UpdateShoulderLabel();
+        }
+
+        /// <summary>Releases controls for the pause menu on the Unity main thread.</summary>
+        public void PauseInput()
+        {
+            _wantsCapture = false;
+            ReleaseInput();
+        }
+
+        /// <summary>Captures gameplay controls on the Unity main thread.</summary>
         public void CaptureInput()
         {
             if (_playerId == 0 || !isActiveAndEnabled)
@@ -1279,6 +1396,11 @@ namespace DeathWish.Client
                 return;
             }
 
+            _wantsCapture = true;
+            if (!_hasFocus)
+            {
+                return;
+            }
             UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
             _captureFrame = Time.frameCount;
             Cursor.lockState = CursorLockMode.Locked;
@@ -1294,6 +1416,15 @@ namespace DeathWish.Client
                 return;
             }
 
+            if (_useMatchMenu)
+            {
+                if (_connectionPanel != null && _connectionPanel.activeSelf)
+                {
+                    _connectionPanel.SetActive(false);
+                }
+                RefreshTelemetry();
+                return;
+            }
             bool canConnect = _client == null && !_isConnecting;
             _hostInput.interactable = canConnect;
             _portInput.interactable = canConnect;
@@ -1312,12 +1443,24 @@ namespace DeathWish.Client
                 return;
             }
 
+            bool canControl = _hasFocus && Cursor.lockState == CursorLockMode.Locked && _playerId != 0;
+            if (_useMatchMenu)
+            {
+                if (_aimHud.activeSelf != canControl)
+                {
+                    _aimHud.SetActive(canControl);
+                }
+                if (_aimResult != null && canControl)
+                {
+                    _aimResult.text = LocalHealth == 0 ? "부활 대기 중" : string.Empty;
+                }
+                return;
+            }
             _sessionText.text = $"Player ID: {_playerId}    Tick: {_lastTick}    Players: {_positions.Count}";
             Vector3 position = Vector3.zero;
             _positionText.text = _playerId != 0 && _positions.TryGetValue(_playerId, out position)
                 ? "My server position (m)\n" + FormatPosition(position)
                 : "My server position (m)\nX: --    Y: --    Z: --";
-            bool canControl = _hasFocus && Cursor.lockState == CursorLockMode.Locked && _playerId != 0;
             if (_aimHud != null && _connectionPanel != null)
             {
                 _aimHud.SetActive(canControl);
@@ -1367,6 +1510,10 @@ namespace DeathWish.Client
             {
                 ReleaseInput();
             }
+            else if (_useMatchMenu && _wantsCapture)
+            {
+                CaptureInput();
+            }
         }
 
         private void ReleaseInput()
@@ -1391,6 +1538,7 @@ namespace DeathWish.Client
             if (_sceneCamera != null)
             {
                 _sceneCamera.fieldOfView = _defaultFieldOfViewDegrees;
+                _sceneCamera.nearClipPlane = _defaultNearClipMeters;
             }
         }
 
@@ -1424,16 +1572,19 @@ namespace DeathWish.Client
         /// <summary>Cancels the active connection and clears snapshot markers on Unity's main thread.</summary>
         public void Disconnect()
         {
-            // Return to the offline PhysicsLab preview once the world view exists.
-            if (_maps.ContainsKey(GameMaps.PHYSICS_LAB))
-            {
-                SelectMap(GameMaps.PHYSICS_LAB, 0);
-            }
             ++_generation;
             CancellationTokenSource cancellation = _cancellation;
             ConnectionTestClient client = _client;
             _cancellation = null;
             _client = null;
+            // Release the socket even when Unity has already destroyed parts of the scene.
+            cancellation?.Cancel();
+            client?.Dispose();
+            cancellation?.Dispose();
+            if (!_useMatchMenu && isActiveAndEnabled && _maps.ContainsKey(GameMaps.PHYSICS_LAB))
+            {
+                SelectMap(GameMaps.PHYSICS_LAB, 0);
+            }
             _isConnecting = false;
             _isSending = false;
             _usesServerAnimation = false;
@@ -1441,6 +1592,7 @@ namespace DeathWish.Client
             _lastTick = 0;
             _hasSnapshot = false;
             _renderedShotTime = null;
+            _localRifleBlocked = false;
             _sequence = 0;
             _yawDegrees = 0;
             _pitchDegrees = DEFAULT_PITCH_DEGREES;
@@ -1467,9 +1619,7 @@ namespace DeathWish.Client
             _markers.Clear();
             _positionGizmos.Clear();
             _serverCharacters.Clear();
-            cancellation?.Cancel();
-            client?.Dispose();
-            cancellation?.Dispose();
+            _wantsCapture = false;
             ReleaseInput();
             _status = "PhysicsLab preview | Disconnected";
             RefreshView();

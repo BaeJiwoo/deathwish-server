@@ -62,7 +62,7 @@ internal sealed class PracticeBrain
 
     internal void OnRayResult(string result, long nowMs)
     {
-        if (result.StartsWith("Raycast hit terrain", StringComparison.Ordinal))
+        if (result.StartsWith("Raycast hit terrain", StringComparison.Ordinal) || result == GameWorld.MUZZLE_OBSTRUCTED_RESULT)
         {
             _blockedTargetId = _lastShotTargetId;
             _blockedUntilMs = nowMs + BLOCKED_TARGET_DELAY_MS;
@@ -118,7 +118,10 @@ internal sealed class PracticeBrain
             if (nowMs >= _nextShotMs)
             {
                 long time = snapshot.ServerTimeMicroseconds;
-                ray = new CameraRay(Vector3.UnitY * eyeHeightMeters, aimDirection, new ShotViewTime(time, time, time));
+                Vector3 eye = Vector3.UnitY * eyeHeightMeters;
+                var right = new Vector3(forward.Y, 0f, -forward.X);
+                Vector3 muzzle = GameWorld.EstimateMuzzleOffset(aimDirection, right, CrouchDrop(snapshot.Players[selfIndex]));
+                ray = new CameraRay(eye, aimDirection, new ShotViewTime(time, time, time), muzzle);
                 _lastShotTargetId = snapshot.Players[target].PlayerId;
                 _nextShotMs = nowMs + _style.ShotIntervalMs + _random.Next(SHOT_JITTER_MS);
             }

@@ -1,35 +1,37 @@
 # Atrium 9봇 개인전 테스트
 
-서버가 Atrium 2번 방에 봇 9명을 입장시킵니다. 혼자 접속하면 플레이어를 포함해 10명이 됩니다. 봇끼리도 서로 공격하므로 직접 처치하거나 다른 봇의 처치를 도와 K/D/A를 확인할 수 있습니다. 아래 명령은 모두 `deathwish-server` 저장소 루트에서 실행합니다.
+서버가 Atrium에 봇 9명을 입장시킵니다. 혼자 접속하면 플레이어를 포함해 10명이 됩니다. 봇끼리도 서로 공격하므로 직접 처치하거나 다른 봇의 처치를 도와 K/D/A를 확인할 수 있습니다. 아래 명령은 모두 `deathwish-server` 저장소 루트에서 실행합니다.
 
 ## Windows 빌드로 플레이하기
 
-1. .NET 10 SDK와 이번 버전의 `deathwish-client` Windows 빌드를 준비합니다. 직접 빌드할 때는 Unity `6000.3.11f1`의 Build Profiles에서 Windows를 선택하고 `Assets/DeathWishMovement/Scenes/SyncTestScene.unity`를 포함합니다.
-2. PowerShell에서 아래 명령 중 빌드 위치에 맞는 **하나**를 실행합니다. 런처는 `.local\ffa-practice-host`에 연습 호스트가 있으면 재사용하고, 처음에는 .NET SDK로 빌드합니다.
+1. .NET 10 SDK를 준비합니다. 기본 경로를 쓰려면 이 서버 저장소 옆에 `deathwish-client`를 두고 해당 프로젝트의 Unity 버전(`6000.3.11f1`)에 Windows 빌드 지원을 설치합니다. 다른 위치의 에디터는 환경변수 `DEATHWISH_UNITY_EDITOR`에 `Unity.exe`의 전체 경로를 지정합니다.
+2. 아래 두 명령 중 하나를 실행합니다. 기본 플레이어가 없으면 런처가 옆의 클라이언트 프로젝트로 빌드합니다. 클라이언트를 수정했거나 이미 에디터로 열었다면 Unity의 **Tools → DeathWish → Build Windows Practice Client**로 기본 플레이어를 다시 빌드한 뒤 실행합니다. 서버만 받은 경우에는 두 번째 명령에 호환되는 Windows 빌드 경로를 전달합니다.
 
    ```powershell
-   # 기본 빌드 위치가 .local\ffa-practice-client\deathwish-client.exe일 때
+   # 기본 빌드 위치: .local\ffa-menu-client\deathwish-client.exe
    .\start-ffa-practice.cmd
 
    # 다른 위치에 빌드했다면 실제 실행 파일 경로 지정
    .\start-ffa-practice.cmd "C:\Builds\DeathWish\deathwish-client.exe"
    ```
 
-3. 호스트 창에 **접속 가능 · 연습 봇 9명**이 표시되면 Unity 플레이어가 자동으로 `127.0.0.1:17781`의 2번 방에 접속합니다. 게임 창에서 **Capture input**을 누르면 이동하고 사격할 수 있습니다.
-4. 게임 창을 닫으면 플레이어가 퇴장하고 봇 9명은 남습니다. 다시 플레이하려면 호스트 창의 **게임 입장**을 누릅니다. 봇전 전체를 종료하려면 호스트 창을 닫습니다.
+3. 호스트 창에 **접속 가능 · 연습 봇 9명**이 표시되고 Unity에 Bob이 보이면 **매치 시작**을 누릅니다. 런처가 전달한 `-practice-ffa`가 접속 대상을 `127.0.0.1:17781`의 2번 방으로 지정합니다. Atrium이 열리면 바로 이동·사격할 수 있습니다.
+4. **Esc → 메인 화면으로**를 누르면 방에서 나가고 봇 9명은 남습니다. **매치 시작**으로 다시 입장할 수 있습니다. 플레이어를 종료한 경우 호스트 창의 **게임 입장**으로 새 게임 창을 열 수 있습니다. 봇전 서버를 종료하려면 호스트 창을 닫습니다.
+
+런처는 실행할 때마다 `dotnet publish`로 Windows 호스트를 갱신합니다. 직접 만든 Windows 플레이어를 사용할 때는 Build Profiles에서 `Assets/DeathWishMovement/Scenes/MainMenu.unity`를 첫 번째, 같은 폴더의 `SyncTestScene.unity`를 두 번째 활성 씬으로 포함합니다.
 
 ## Unity 에디터에서 플레이하기
 
-Windows 빌드 없이 테스트하려면 새 PowerShell 창에서 다음 명령으로 서버를 실행합니다. 첫 번째 방에는 PhysicsLab, 두 번째 방에는 Atrium을 할당하고 두 번째 방에만 봇을 생성합니다.
+에디터의 일반 매치 배정으로 봇전에 들어가려면 새 PowerShell 창에서 아래 서버를 실행합니다. 하나뿐인 방을 Atrium 연습 방으로 설정해 봇 9명이 있는 방에 빈자리 하나를 남깁니다.
 
 ```powershell
-$env:SERVER_ROOM_COUNT = '2'
-$env:SERVER_ROOM_MAPS = 'PhysicsLab,Atrium'
-$env:DEATHWISH_PRACTICE_ROOM = '2'
+$env:SERVER_ROOM_COUNT = '1'
+$env:SERVER_ROOM_MAPS = 'Atrium'
+$env:DEATHWISH_PRACTICE_ROOM = '1'
 dotnet run --project src/DeathWish.Server -c Release -- 127.0.0.1 17781
 ```
 
-Unity에서 `SyncTestScene`을 열고 **Play**를 누릅니다. Host는 `127.0.0.1`, Port는 `17781`, Room은 `2`로 입력하고 **Connect and join**을 누릅니다. 접속 후 **Capture input**을 누르면 조작할 수 있습니다. 혼자 입장했을 때 서버 콘솔의 `[Practice]` 줄에는 `bots=9 players=10`이 표시됩니다. 퇴장하면 `players=9`가 됩니다. 서버는 `Ctrl+C`로 종료합니다.
+클라이언트의 `MainMenu` 씬에서 **Play**를 누릅니다. **옵션**에서 서버 주소 `127.0.0.1`과 포트 `17781`을 **적용**하고 **매치 시작**을 누릅니다. 서버가 유일한 방인 1번 방으로 배정합니다. 혼자 입장하면 서버 콘솔의 `[Practice]` 줄에 `bots=9 players=10`이 표시되고 퇴장하면 `players=9`가 됩니다. 서버는 `Ctrl+C`로 종료합니다. 일반 서버를 다시 쓸 때는 옵션에서 해당 포트를 복원합니다.
 
 ## K/D/A 확인 기준
 

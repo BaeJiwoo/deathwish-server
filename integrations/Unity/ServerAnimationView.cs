@@ -185,6 +185,10 @@ namespace DeathWish.Client
         private readonly Transform _fallbackTorso;
         private readonly ShooterAimView _aim;
         private readonly ClipGaitAnimator _gaitAnimator;
+        private readonly Transform _head;
+        private readonly Transform _neck;
+        private readonly Vector3 _headScale;
+        private readonly Vector3 _neckScale;
 
         internal ServerCharacterView(Transform marker, Mesh boxMesh, Material material)
         {
@@ -207,6 +211,20 @@ namespace DeathWish.Client
                     {
                         skin.sharedMaterial = material;
                         _aim = ShooterAimView.TryCreate(model.transform, feet);
+                        foreach (Transform bone in model.GetComponentsInChildren<Transform>(true))
+                        {
+                            string name = bone.name.Substring(bone.name.LastIndexOf(':') + 1);
+                            if (name == "Head")
+                            {
+                                _head = bone;
+                                _headScale = bone.localScale;
+                            }
+                            if (name == "Neck")
+                            {
+                                _neck = bone;
+                                _neckScale = bone.localScale;
+                            }
+                        }
                         return;
                     }
                 }
@@ -217,6 +235,28 @@ namespace DeathWish.Client
             _fallbackBones = CreateBoxRig(feet, boxMesh, material);
             _fallbackPitches = new short[_fallbackBones.Length];
             _fallbackTorso = feet.Find("Torso");
+            _head = _fallbackTorso.Find("Head");
+            if (_head != null)
+            {
+                _headScale = _head.localScale;
+            }
+        }
+
+        internal void SetFirstPerson(bool isFirstPerson)
+        {
+            if (_head != null)
+            {
+                _head.localScale = isFirstPerson ? Vector3.zero : _headScale;
+            }
+            if (_neck != null)
+            {
+                _neck.localScale = isFirstPerson ? Vector3.zero : _neckScale;
+            }
+        }
+
+        internal void ApplyCoverPose(Vector3 chest, Vector3 contact, Vector3 normal, Vector3 aimDirection)
+        {
+            _aim?.ApplyCoverPose(chest, contact, normal, aimDirection);
         }
 
         internal bool TryGetMuzzlePosition(out Vector3 position)
@@ -230,14 +270,11 @@ namespace DeathWish.Client
             return true;
         }
 
-        internal void BeginLocalShot()
-        {
-            _aim?.ApplyRecoil(0d);
-        }
-
         internal void Apply(GaitPlayer previous, GaitPlayer next, float fraction, double serverTimeSeconds,
             float aimYawDegrees, float aimPitchDegrees, double shotAgeSeconds)
         {
+            // Sample the full rig before applying the local first-person head mask.
+            SetFirstPerson(false);
             // Subtract before converting to float so the counter can wrap or cross multiple cycles.
             uint advance = unchecked(next.CyclePhase - previous.CyclePhase);
             const int UNITS = GaitPlayer.PHASE_UNITS_PER_CYCLE;

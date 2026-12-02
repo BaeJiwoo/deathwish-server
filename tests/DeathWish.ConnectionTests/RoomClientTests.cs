@@ -15,7 +15,8 @@ static class RoomClientTests
         using (var unconnected = new ConnectionTestClient())
         {
             await Reject<InvalidOperationException>(() => unconnected.JoinRoomAsync(1, default));
-            await Reject<InvalidDataException>(() => unconnected.JoinRoomAsync(0, default));
+            await Reject<InvalidOperationException>(() => unconnected.JoinRoomAsync(JoinRoomRequest.AUTO_ROOM_ID, default));
+            await Reject<InvalidDataException>(() => unconnected.JoinRoomAsync(-1, default));
         }
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -49,7 +50,9 @@ static class RoomClientTests
             await ExpectJoin(first, 1, RoomJoinResult.Success, deadline.Token);
             await ExpectJoin(first, 1, RoomJoinResult.Success, deadline.Token);
             await ExpectJoin(first, 2, RoomJoinResult.AlreadyInAnotherRoom, deadline.Token);
-            await ExpectJoin(second, 1, RoomJoinResult.Success, deadline.Token);
+            JoinRoomResponse assigned = await second.JoinRoomAsync(JoinRoomRequest.AUTO_ROOM_ID, deadline.Token);
+            if (assigned.RoomId != 1 || assigned.Result != RoomJoinResult.Success)
+                throw new Exception("Automatic TCP admission must accept the server-assigned room ID");
             if (!rooms.TryGetRoom(1, out var room) || room.MemberCount != 2)
                 throw new Exception("TCP clients did not share room 1");
             if (room.World.PlayerCount != 0) throw new Exception("TCP handler mutated world before tick");

@@ -12,6 +12,7 @@ namespace DeathWish.Client
         private const string CLIP_RESOURCE = "ShooterAimPose";
         private const string RIFLE_RESOURCE = "HeldRifle";
         private const float PALM_FRACTION = 0.72f;
+        private const float COVER_SURFACE_GAP_METERS = 0.025f;
         internal const double RECOIL_DURATION_SECONDS = 0.24;
         private const double RECOIL_PEAK_SECONDS = 0.035;
         private const float INITIAL_RECOIL_DEGREES = 4f;
@@ -29,9 +30,10 @@ namespace DeathWish.Client
         private readonly Transform _forearm;
         private readonly Transform _leftHand;
         private readonly Transform _leftKnuckle;
-
-        private Vector3 _recoilAxis;
-        private float _appliedRecoilDegrees;
+        private readonly Transform _rightUpperArm;
+        private readonly Transform _rightForearm;
+        private readonly Transform _rightHand;
+        private readonly Bounds _rifleBounds;
 
         internal Transform Muzzle { get; }
 
@@ -47,12 +49,63 @@ namespace DeathWish.Client
             _forearm = byName["LeftForeArm"];
             _leftHand = byName["LeftHand"];
             _leftKnuckle = byName["LeftHandIndex1"];
+            _rightUpperArm = byName["RightArm"];
+            _rightForearm = byName["RightForeArm"];
+            _rightHand = byName["RightHand"];
+            _rifleBounds = GetRifleBounds(grip, weapon);
             _bindRelativeToFeet = new Quaternion[bones.Length];
             var inverseRig = Quaternion.Inverse(feet.rotation);
             for (int index = 0; index < bones.Length; index++)
             {
                 _bindRelativeToFeet[index] = inverseRig * bones[index].rotation;
             }
+        }
+
+        // All LODs contribute to the prop's extent, including the stock and magazine.
+        private static Bounds GetRifleBounds(Transform grip, Transform weapon)
+        {
+            var bounds = new Bounds(Vector3.zero, Vector3.zero);
+            foreach (MeshFilter filter in weapon.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null)
+                {
+                    continue;
+                }
+                Bounds mesh = filter.sharedMesh.bounds;
+                for (int corner = 0; corner < 8; corner++)
+                {
+                    var point = new Vector3((corner & 1) == 0 ? mesh.min.x : mesh.max.x,
+                        (corner & 2) == 0 ? mesh.min.y : mesh.max.y,
+                        (corner & 4) == 0 ? mesh.min.z : mesh.max.z);
+                    bounds.Encapsulate(grip.InverseTransformPoint(filter.transform.TransformPoint(point)));
+                }
+            }
+            return bounds;
+        }
+
+        internal void ApplyCoverPose(Vector3 chest, Vector3 contact, Vector3 normal, Vector3 aimDirection)
+        {
+            // Carry the barrel along the wall. Near a floor or ceiling use a level carry instead.
+            Vector3 tangent = Vector3.ProjectOnPlane(Vector3.up, normal);
+            if (tangent.sqrMagnitude < 0.01f)
+            {
+                tangent = Vector3.ProjectOnPlane(aimDirection, normal);
+                if (tangent.sqrMagnitude < 0.01f)
+                {
+                    tangent = Vector3.ProjectOnPlane(_feet.forward, normal);
+                }
+            }
+            Quaternion folded = Quaternion.LookRotation(tangent, normal);
+            Quaternion turnWrist = folded * Quaternion.Inverse(_grip.rotation);
+            _rightHand.rotation = turnWrist * _rightHand.rotation;
+            _leftHand.rotation = turnWrist * _leftHand.rotation;
+            _grip.rotation = folded;
+            // Local +Y now points away from cover, so min.y is the nearest point of the whole rifle.
+            Vector3 carry = Vector3.Lerp(chest, _grip.position, 0.45f);
+            float gap = Vector3.Dot(carry - contact, normal) + _rifleBounds.min.y;
+            carry += normal * Mathf.Max(0f, COVER_SURFACE_GAP_METERS - gap);
+            PlaceWrist(_rightUpperArm, _rightForearm, _rightHand, carry + (_rightHand.position - _grip.position));
+            PlaceSupportHand();
         }
 
         internal static ShooterAimView TryCreate(Transform model, Transform feet)
@@ -130,12 +183,10 @@ namespace DeathWish.Client
 
             // Recoil is additive to ShooterPack's sampled upper body. Both hands and their rifle
             // move about the spine together, after the support-hand constraint has been solved.
-            _recoilAxis = aimRotation * Vector3.right;
-            _appliedRecoilDegrees = 0f;
-            ApplyRecoil(shotAgeSeconds);
+            ApplyRecoil(shotAgeSeconds, aimRotation * Vector3.right);
         }
 
-        internal void ApplyRecoil(double ageSeconds)
+        private void ApplyRecoil(double ageSeconds, Vector3 recoilAxis)
         {
             float recoilDegrees = 0f;
             if (ageSeconds >= 0 && ageSeconds < RECOIL_DURATION_SECONDS)
@@ -151,23 +202,25 @@ namespace DeathWish.Client
                         (float)((ageSeconds - RECOIL_PEAK_SECONDS) / (RECOIL_DURATION_SECONDS - RECOIL_PEAK_SECONDS)));
                 }
             }
-            if (recoilDegrees != _appliedRecoilDegrees)
+            if (recoilDegrees > 0f)
             {
                 Transform spine = _bones[0];
-                spine.rotation = Quaternion.AngleAxis(_appliedRecoilDegrees - recoilDegrees, _recoilAxis) * spine.rotation;
-                _appliedRecoilDegrees = recoilDegrees;
+                spine.rotation = Quaternion.AngleAxis(-recoilDegrees, recoilAxis) * spine.rotation;
             }
         }
 
         private void PlaceSupportHand()
         {
-            // Put the palm on the rifle socket while preserving the clip's wrist twist and bent elbow.
-            Quaternion wristRotation = _leftHand.rotation;
             Vector3 palm = Vector3.Lerp(_leftHand.position, _leftKnuckle.position, PALM_FRACTION);
-            Vector3 targetWrist = _support.position + (_leftHand.position - palm);
-            Vector3 shoulder = _upperArm.position;
-            Vector3 upper = _forearm.position - shoulder;
-            Vector3 lower = _leftHand.position - _forearm.position;
+            PlaceWrist(_upperArm, _forearm, _leftHand, _support.position + (_leftHand.position - palm));
+        }
+
+        private static void PlaceWrist(Transform arm, Transform forearm, Transform hand, Vector3 targetWrist)
+        {
+            Quaternion wristRotation = hand.rotation;
+            Vector3 shoulder = arm.position;
+            Vector3 upper = forearm.position - shoulder;
+            Vector3 lower = hand.position - forearm.position;
             Vector3 reach = targetWrist - shoulder;
             Vector3 direction = reach.normalized;
             float distance = Mathf.Clamp(reach.magnitude, Mathf.Abs(upper.magnitude - lower.magnitude),
@@ -180,10 +233,10 @@ namespace DeathWish.Client
             float bend = Mathf.Sqrt(Mathf.Max(0f, upper.sqrMagnitude - along * along));
             Vector3 bendDirection = Vector3.ProjectOnPlane(upper, direction).normalized;
             Vector3 desiredUpper = direction * along + bendDirection * bend;
-            _upperArm.rotation = Quaternion.FromToRotation(upper, desiredUpper) * _upperArm.rotation;
-            _forearm.rotation = Quaternion.FromToRotation(_leftHand.position - _forearm.position,
-                shoulder + direction * distance - _forearm.position) * _forearm.rotation;
-            _leftHand.rotation = wristRotation;
+            arm.rotation = Quaternion.FromToRotation(upper, desiredUpper) * arm.rotation;
+            forearm.rotation = Quaternion.FromToRotation(hand.position - forearm.position,
+                shoulder + direction * distance - forearm.position) * forearm.rotation;
+            hand.rotation = wristRotation;
         }
 
         private static AimClip LoadClip()

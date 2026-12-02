@@ -209,7 +209,7 @@ public sealed class ConnectionTestClient : IDisposable
         }, cancellationToken);
     }
 
-    /// <summary>Requests a positive room ID. Admission failures are returned normally. Cancellation closes the connection.</summary>
+    /// <summary>Requests a room by ID, or zero for matchmaking. Admission failures are returned normally. Cancellation closes the connection.</summary>
     public Task<JoinRoomResponse> JoinRoomAsync(int roomId, CancellationToken cancellationToken) =>
         JoinAsync(new JoinRoomRequest(roomId), cancellationToken);
 
@@ -453,7 +453,13 @@ public sealed class ConnectionTestClient : IDisposable
                         if (_pendingResponse != null && type == _expectedResponse && type == MessageType.JoinRoomResponse)
                         {
                             JoinRoomResponse response = PacketCodec.DecodeJoinRoomResponse(payload);
-                            if (_requestedJoin is not JoinRoomRequest join || response.RoomId != join.RoomId)
+                            if (_requestedJoin is not JoinRoomRequest join)
+                            {
+                                throw new InvalidDataException("Missing room request.");
+                            }
+                            bool isAutomaticAdmission = join.RoomId == JoinRoomRequest.AUTO_ROOM_ID &&
+                                response.Result == RoomJoinResult.Success;
+                            if (!isAutomaticAdmission && response.RoomId != join.RoomId)
                             {
                                 throw new InvalidDataException("Room response does not match the request.");
                             }

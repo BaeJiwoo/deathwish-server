@@ -9,6 +9,7 @@ namespace DeathWish.Server;
 
 public sealed partial class GameWorld
 {
+    internal const string MUZZLE_OBSTRUCTED_RESULT = "Raycast rejected: muzzle obstructed";
     private const long ASSIST_WINDOW_MICROSECONDS = 5_000_000;
     private const int SHOT_DAMAGE = 25;
     private const long RESPAWN_DELAY_MICROSECONDS = 5_000_000;
@@ -561,32 +562,144 @@ public sealed partial class GameWorld
         player.YawCentidegrees = checked((short)MathF.Round(MathF.Atan2(travel.X, travel.Z) * CENTIDEGREES_PER_RADIAN));
     }
 
+    private readonly record struct ShotHit(float DistanceMeters, WorldPlayer? Player = null,
+        WorldAdmission? Admission = null, Vector3 Feet = default, int BoneIndex = 0);
+
     private bool ResolveShot(WorldAdmission firingAdmission, WorldPlayer shooter, CameraRay ray)
     {
         IWorldSession session = firingAdmission.Session;
-        Vector3 shooterFeet = shooter.State.Position;
-        ShotPoseSample? historicalShooter = null;
+        ShotPose current = shooter.GetShotPose();
+        var shooterPose = new ShotPoseSample(current, current, 0f);
         if (ray.ViewTime is ShotViewTime time)
         {
             long now = SimulationTimeMicroseconds;
             if (time.ToMicroseconds > now || now - time.RenderMicroseconds > ShotPoseHistory.MAX_REWIND_MICROSECONDS ||
                 time.ToMicroseconds - time.FromMicroseconds > ShotPoseHistory.MAX_BRACKET_MICROSECONDS ||
-                !shooter.ShotHistory.TrySample(time, out ShotPoseSample sample))
+                !shooter.ShotHistory.TrySample(time, out shooterPose))
             {
                 session.Send(ActionCodec.EncodeResult("Raycast rejected: render time unavailable"));
                 return false;
             }
-            shooterFeet = sample.Feet;
-            historicalShooter = sample;
         }
-        Vector3 origin = shooterFeet + ray.Offset;
-        float? terrainDistance = _physics!.CastTerrainRay(origin, ray.Direction, includeBarriers: false);
+
+        Vector3 camera = shooterPose.Feet + ray.Offset;
         long shotTime = ray.ViewTime?.RenderMicroseconds ?? SimulationTimeMicroseconds;
-        float closest = Math.Min(terrainDistance ?? float.PositiveInfinity, CastBarrierRay(origin, ray.Direction, shotTime, shooter.State.PlayerId));
-        WorldPlayer? target = null;
-        WorldAdmission? targetAdmission = null;
-        Vector3 targetFeet = default;
-        int hitBone = 0;
+        Vector3 origin = camera;
+        Vector3 direction = ray.Direction;
+        ShotHit hit;
+        if (ray.MuzzleOffset.HasValue || firingAdmission.Mode == SnapshotMode.ScoredCombat)
+        {
+            float crouchDrop = float.Lerp(shooterPose.From.CrouchDropMeters, shooterPose.To.CrouchDropMeters, shooterPose.Fraction);
+            Vector3 chest = shooterPose.Feet + Vector3.UnitY * (AnimationRig.STANDING_CHEST_HEIGHT_METERS - crouchDrop);
+            Vector3 right = Vector3.Cross(Vector3.UnitY, direction);
+            right = right.LengthSquared() > 0f ? Vector3.Normalize(right) : Vector3.UnitX;
+            origin = shooterPose.Feet + (ray.MuzzleOffset ?? EstimateMuzzleOffset(direction, right, crouchDrop));
+            if (ray.MuzzleOffset.HasValue && !IsMuzzleWithinReach(origin - chest, direction))
+            {
+                session.Send(ActionCodec.EncodeResult("Raycast rejected: muzzle outside rifle reach"));
+                return false;
+            }
+            Vector3 clearanceEnd = origin + direction * CameraRay.MUZZLE_CLEARANCE_METERS;
+            if (IsBarrelObstructed(chest, origin, shotTime, shooter.State.PlayerId) ||
+                IsBarrelObstructed(origin, clearanceEnd, shotTime, shooter.State.PlayerId))
+            {
+                session.Send(ActionCodec.EncodeResult(MUZZLE_OBSTRUCTED_RESULT));
+                return false;
+            }
+            hit = CastMuzzleShot(shooter, ray, shotTime, camera, origin, out direction);
+        }
+        else
+        {
+            hit = CastShotRay(shooter, ray.ViewTime, shotTime, camera, direction, PlayerPhysicsSimulation.RAY_RANGE_METERS);
+            if (hit.Player != null && TryBlockShoulderShot(shooter, shooterPose, shotTime,
+                camera + direction * hit.DistanceMeters, out Vector3 cover))
+            {
+                Vector3 path = cover - camera;
+                float distance = path.Length();
+                direction = distance > 0f ? path / distance : ray.Direction;
+                hit = new ShotHit(distance);
+            }
+        }
+
+        bool dealtDamage = false;
+        string result = "Raycast miss";
+        if (float.IsFinite(hit.DistanceMeters))
+        {
+            Vector3 point = origin + direction * hit.DistanceMeters;
+            string name = hit.Player != null ? $"player {hit.Player.State.PlayerId}" : "terrain";
+            result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {hit.DistanceMeters:F2} m");
+            if (hit.Player != null && IsSpawnProtected(hit.Player))
+            {
+                result += " [Protected]";
+                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={hit.Player.State.PlayerId} zone=Protected");
+            }
+            else if (hit.Player != null && hit.Admission != null)
+            {
+                ApplyShotDamage(firingAdmission, shooter, hit.Admission, hit.Player);
+                dealtDamage = true;
+                if (hit.Admission.Mode is (SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) &&
+                    TryGetIncomingYaw(shooterPose.Feet - hit.Feet, direction, out short incomingYaw))
+                {
+                    hit.Admission.Session.Send(ActionCodec.EncodeDamageTaken(new DamageTaken(hit.Player.State.Life, incomingYaw)));
+                }
+                string bone = AnimationRig.Bones[hit.BoneIndex].Name;
+                string zone = bone == "Head" ? "Head" : "Body";
+                result += $" [{zone}]";
+                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={hit.Player.State.PlayerId} zone={zone} bone={bone}");
+            }
+        }
+        session.Send(ActionCodec.EncodeResult(result));
+        BroadcastShot(firingAdmission, shooter.State.PlayerId);
+        return dealtDamage;
+    }
+
+    // The server owns the torso and shot time. The rifle socket varies with the hand animation and recoil.
+    private static bool IsMuzzleWithinReach(Vector3 barrelFromChest, Vector3 aim)
+    {
+        const float MAX_RIFLE_REACH_METERS = 1.35f;
+        const float MAX_LATERAL_REACH_METERS = 0.75f;
+        const float BACKWARD_TOLERANCE_METERS = 0.30f;
+        float forward = Vector3.Dot(barrelFromChest, aim);
+        Vector3 lateral = barrelFromChest - aim * forward;
+        return barrelFromChest.LengthSquared() <= MAX_RIFLE_REACH_METERS * MAX_RIFLE_REACH_METERS &&
+            forward >= -BACKWARD_TOLERANCE_METERS &&
+            lateral.LengthSquared() <= MAX_LATERAL_REACH_METERS * MAX_LATERAL_REACH_METERS;
+    }
+
+    // Measured from the feet of a standing Bob. Headless bots and older scored clients have no animated socket.
+    internal static Vector3 EstimateMuzzleOffset(Vector3 aim, Vector3 right, float crouchDropMeters)
+    {
+        const float RIGHT_METERS = 0.21f;
+        const float STANDING_HEIGHT_METERS = 1.47f;
+        const float FORWARD_METERS = 0.74f;
+        return right * RIGHT_METERS + Vector3.UnitY * (STANDING_HEIGHT_METERS - crouchDropMeters) + aim * FORWARD_METERS;
+    }
+
+    private ShotHit CastMuzzleShot(WorldPlayer shooter, CameraRay ray, long shotTime,
+        Vector3 camera, Vector3 muzzle, out Vector3 direction)
+    {
+        // A shoulder camera may sit behind the weapon. The weapon's range is measured from the socket.
+        float aimRange = PlayerPhysicsSimulation.RAY_RANGE_METERS + Vector3.Distance(camera, muzzle);
+        ShotHit sight = CastShotRay(shooter, ray.ViewTime, shotTime, camera, ray.Direction, aimRange);
+        Vector3 aimPoint = camera + ray.Direction * Math.Min(sight.DistanceMeters, aimRange);
+        Vector3 path = aimPoint - muzzle;
+        bool isAheadOfMuzzle = Vector3.Dot(path, ray.Direction) > 0f &&
+            path.LengthSquared() > POSITION_TOLERANCE_METERS * POSITION_TOLERANCE_METERS;
+        direction = isAheadOfMuzzle ? Vector3.Normalize(path) : ray.Direction;
+        return CastShotRay(shooter, ray.ViewTime, shotTime, muzzle, direction, PlayerPhysicsSimulation.RAY_RANGE_METERS);
+    }
+
+    private float CastCoverRay(Vector3 origin, Vector3 direction, long shotTime, long shooterId, float rangeMeters)
+    {
+        float terrain = _physics!.CastTerrainRay(origin, direction, includeBarriers: false, maxDistanceMeters: rangeMeters)
+            ?? float.PositiveInfinity;
+        return Math.Min(terrain, CastBarrierRay(origin, direction, shotTime, shooterId, rangeMeters));
+    }
+
+    private ShotHit CastShotRay(WorldPlayer shooter, ShotViewTime? viewTime, long shotTime,
+        Vector3 origin, Vector3 direction, float rangeMeters)
+    {
+        var hit = new ShotHit(CastCoverRay(origin, direction, shotTime, shooter.State.PlayerId, rangeMeters));
         Span<RigidPose> boxes = stackalloc RigidPose[AnimationRig.BONE_COUNT];
         foreach ((WorldAdmission admission, WorldPlayer candidate) in _players)
         {
@@ -596,7 +709,7 @@ public sealed partial class GameWorld
             }
 
             ShotPoseSample targetSample;
-            if (ray.ViewTime is ShotViewTime targetTime)
+            if (viewTime is ShotViewTime targetTime)
             {
                 if (!candidate.ShotHistory.TrySample(targetTime, out targetSample))
                 {
@@ -609,9 +722,8 @@ public sealed partial class GameWorld
                 targetSample = new ShotPoseSample(current, current, 0f);
             }
             Vector3 feet = targetSample.Feet;
-            float projection = Vector3.Dot(feet - origin, ray.Direction);
-            float alongSegment = Math.Clamp(projection, 0f, Math.Min(closest, PlayerPhysicsSimulation.RAY_RANGE_METERS));
-            if (Vector3.DistanceSquared(feet, origin + ray.Direction * alongSegment) > HitboxReachSquared)
+            float alongSegment = Math.Clamp(Vector3.Dot(feet - origin, direction), 0f, Math.Min(hit.DistanceMeters, rangeMeters));
+            if (Vector3.DistanceSquared(feet, origin + direction * alongSegment) > HitboxReachSquared)
             {
                 continue;
             }
@@ -622,54 +734,14 @@ public sealed partial class GameWorld
             {
                 Vector3 size = AnimationRig.Bones[index].BoxSize;
                 var box = new Box(size.X, size.Y, size.Z);
-                if (box.RayTest(boxes[index], origin, ray.Direction, out float distance, out _) &&
-                    distance <= PlayerPhysicsSimulation.RAY_RANGE_METERS && distance < closest)
+                if (box.RayTest(boxes[index], origin, direction, out float distance, out _) &&
+                    distance <= rangeMeters && distance < hit.DistanceMeters)
                 {
-                    closest = distance;
-                    target = candidate;
-                    targetAdmission = admission;
-                    targetFeet = feet;
-                    hitBone = index;
+                    hit = new ShotHit(distance, candidate, admission, feet, index);
                 }
             }
         }
-
-        string result = "Raycast miss";
-        if (float.IsFinite(closest))
-        {
-            Vector3 point = origin + ray.Direction * closest;
-            if (target != null && TryBlockShoulderShot(shooter, historicalShooter, shotTime, point, out Vector3 coverPoint))
-            {
-                target = null;
-                point = coverPoint;
-                closest = Vector3.Distance(origin, coverPoint);
-            }
-            string name = target != null ? $"player {target.State.PlayerId}" : "terrain";
-            result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {closest:F2} m");
-            if (target != null && IsSpawnProtected(target))
-            {
-                // The protected body still stops the shot so nothing behind it is hit, but it takes no damage.
-                result += " [Protected]";
-                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={target.State.PlayerId} zone=Protected");
-                target = null;
-            }
-            else if (target != null && targetAdmission != null)
-            {
-                ApplyShotDamage(firingAdmission, shooter, targetAdmission, target);
-                if (targetAdmission.Mode is (SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat) &&
-                    TryGetIncomingYaw(shooterFeet - targetFeet, ray.Direction, out short incomingYaw))
-                {
-                    targetAdmission.Session.Send(ActionCodec.EncodeDamageTaken(new DamageTaken(target.State.Life, incomingYaw)));
-                }
-                string bone = AnimationRig.Bones[hitBone].Name;
-                string zone = bone == "Head" ? "Head" : "Body";
-                result += $" [{zone}]";
-                Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={target.State.PlayerId} zone={zone} bone={bone}");
-            }
-        }
-        session.Send(ActionCodec.EncodeResult(result));
-        BroadcastShot(firingAdmission, shooter.State.PlayerId);
-        return target != null;
+        return hit;
     }
 
     private static bool TryGetIncomingYaw(Vector3 towardShooter, Vector3 shotDirection, out short yawCentidegrees)

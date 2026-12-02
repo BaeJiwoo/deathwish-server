@@ -43,8 +43,8 @@ internal static partial class AnimationWorldTests
         var shots = File.ReadLines(Path.Combine(directory, "unity-rays.jsonl"))
             .Select(line => JsonSerializer.Deserialize<JsonElement>(line))
             .ToDictionary(row => (row.GetProperty("scenario").GetString()!, row.GetProperty("tick").GetInt32()));
-        bool isTimed = shots.Values.All(row => Convert.FromBase64String(row.GetProperty("frame").GetString()!)[2] ==
-            (byte)MessageType.RenderedCameraRay);
+        bool isTimed = shots.Values.All(row => (MessageType)Convert.FromBase64String(row.GetProperty("frame").GetString()!)[2]
+            is MessageType.RenderedCameraRay or MessageType.RenderedMuzzleRay);
         if (isTimed)
         {
             using var verification = File.CreateText(Path.Combine(directory, "moving-aim-compensated.csv"));

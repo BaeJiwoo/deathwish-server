@@ -149,24 +149,37 @@ public sealed partial class GameWorld
         return closest <= maxDistanceMeters ? closest : float.PositiveInfinity;
     }
 
-    // The third-person camera may already be beyond cover. A hit still needs a clear path from the shooter's body.
-    private bool TryBlockShoulderShot(WorldPlayer shooter, ShotPoseSample? historicalShooter, long shotTime,
+    private bool IsBarrelObstructed(Vector3 start, Vector3 end, long shotTime, long shooterId)
+    {
+        if (_physics!.DoesTerrainObstructBarrel(start, end, CameraRay.BARREL_RADIUS_METERS))
+        {
+            return true;
+        }
+        foreach (Barrier barrier in _barriers.Values)
+        {
+            if (barrier.ObstructsBarrel(start, end, shotTime, shooterId))
+            {
+                return true;
+            }
+        }
+        foreach (Barrier barrier in _endedBarriers)
+        {
+            if (barrier.ObstructsBarrel(start, end, shotTime, shooterId))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Older camera-only clients have no muzzle socket. Preserve their torso-to-target barrier check.
+    private bool TryBlockShoulderShot(WorldPlayer shooter, ShotPoseSample sample, long shotTime,
         Vector3 hitPoint, out Vector3 coverPoint)
     {
         coverPoint = default;
         if (_barriers.Count == 0 && _endedBarriers.Count == 0)
         {
             return false;
-        }
-        ShotPoseSample sample;
-        if (historicalShooter.HasValue)
-        {
-            sample = historicalShooter.Value;
-        }
-        else
-        {
-            ShotPose current = shooter.GetShotPose();
-            sample = new ShotPoseSample(current, current, 0f);
         }
         Span<RigidPose> boxes = stackalloc RigidPose[AnimationRig.BONE_COUNT];
         sample.WriteBoxes(boxes);
@@ -191,6 +204,50 @@ public sealed partial class GameWorld
     private readonly record struct Barrier(BarrierState State, RigidPose Pose, StaticHandle Handle,
         long StartedAtMicroseconds, long EndedAtMicroseconds)
     {
+        internal bool ObstructsBarrel(Vector3 start, Vector3 end, long shotTime, long shooterId)
+        {
+            if (State.OwnerId == shooterId || shotTime < StartedAtMicroseconds || shotTime >= EndedAtMicroseconds)
+            {
+                return false;
+            }
+            Quaternion inverse = Quaternion.Conjugate(Pose.Orientation);
+            Vector3 a = Vector3.Transform(start - Pose.Position, inverse);
+            Vector3 b = Vector3.Transform(end - Pose.Position, inverse);
+            var half = new Vector3(BarrierState.WIDTH_METERS, BarrierState.HEIGHT_METERS, BarrierState.DEPTH_METERS) * 0.5f;
+            Vector3 bounds = half + new Vector3(CameraRay.BARREL_RADIUS_METERS);
+            if (Vector3.GreaterThanAny(Vector3.Min(a, b), bounds) || Vector3.LessThanAny(Vector3.Max(a, b), -bounds))
+            {
+                return false;
+            }
+
+            // Distance squared to a box is convex along a segment. Bisect its derivative to
+            // test the capsule against the rounded edges as well as the flat barrier faces.
+            const int BISECTION_STEPS = 20;
+            Vector3 delta = b - a;
+            float lo = 0f;
+            float hi = 1f;
+            for (int i = 0; i < BISECTION_STEPS; i++)
+            {
+                float t = (lo + hi) * 0.5f;
+                Vector3 point = a + delta * t;
+                Vector3 offset = point - Vector3.Clamp(point, -half, half);
+                if (offset.LengthSquared() <= CameraRay.BARREL_RADIUS_METERS * CameraRay.BARREL_RADIUS_METERS)
+                {
+                    return true;
+                }
+                if (Vector3.Dot(offset, delta) < 0f)
+                {
+                    lo = t;
+                }
+                else
+                {
+                    hi = t;
+                }
+            }
+            return Vector3.DistanceSquared(a, Vector3.Clamp(a, -half, half)) <= CameraRay.BARREL_RADIUS_METERS * CameraRay.BARREL_RADIUS_METERS ||
+                Vector3.DistanceSquared(b, Vector3.Clamp(b, -half, half)) <= CameraRay.BARREL_RADIUS_METERS * CameraRay.BARREL_RADIUS_METERS;
+        }
+
         internal float RayDistance(Vector3 origin, Vector3 direction, long shotTime)
         {
             if (shotTime < StartedAtMicroseconds || shotTime >= EndedAtMicroseconds)

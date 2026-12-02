@@ -20,6 +20,7 @@ internal static class PracticeRoomTests
         var rooms = new RoomManager(sessions, 2, 16, 16, clock, roomMaps: [GameMaps.FLAT, GameMaps.ATRIUM]);
         GameWorld[] worlds = rooms.GetWorlds();
         GameWorld world = worlds[PRACTICE_ROOM - 1];
+        using var map = world.CreatePhysicsSimulation();
         var handler = new GameChannelHandler(sessions, rooms);
         var human = new EmbeddedChannel(handler);
         void Tick()
@@ -64,13 +65,21 @@ internal static class PracticeRoomTests
                 {
                     PlayerState[] players = world.GetPlayers();
                     PlayerState self = players.Single(player => player.PlayerId == humanId);
-                    PlayerState opponent = players.Where(player => player.IsAlive && botIds.Contains(player.PlayerId))
+                    var eye = Vector3.UnitY * 1.15f;
+                    bool CanSee(PlayerState player)
+                    {
+                        Vector3 path = player.Position - self.Position;
+                        float range = path.Length();
+                        return range > 0.001f && !map.CastTerrainRay(self.Position + eye, path / range,
+                            maxDistanceMeters: range).HasValue;
+                    }
+                    PlayerState opponent = players.Where(player => player.IsAlive && botIds.Contains(player.PlayerId) && CanSee(player))
                         .OrderBy(player => humanScore.Kills == 0 ? player.Health : -player.Health)
                         .ThenBy(player => Vector3.DistanceSquared(self.Position, player.Position)).FirstOrDefault();
                     Vector3 delta = opponent.Position - self.Position;
                     if (self.IsAlive && opponent.IsAlive && delta.LengthSquared() > 0.001f)
                     {
-                        var ray = new CameraRay(Vector3.UnitY * 1.15f, Vector3.Normalize(delta));
+                        var ray = new CameraRay(eye, Vector3.Normalize(delta));
                         human.WriteInbound(Unpooled.WrappedBuffer(ActionCodec.EncodeRay(ray)));
                     }
                 }

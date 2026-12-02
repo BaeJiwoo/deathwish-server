@@ -10,6 +10,8 @@ public sealed class Room
     public int RoomId { get; }
     public GameWorld World { get; }
     public int MemberCount { get { lock (_sync) return _members.Count; } }
+    // RoomManager owns this count under the shared membership lock.
+    internal int ReservedSeats { get; set; }
 
     internal Room(int roomId, object sync, int admissionCapacity, int maxCommandsPerTick, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
