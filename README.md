@@ -10,7 +10,7 @@
 
 | 기능 | 어디서 시작하나 | 기능을 수정할 때 보는 문서 |
 | --- | --- | --- |
-| 9봇 개인전 | Windows에서 `start-ffa-practice.cmd` 실행. Atrium 2번 방에서 봇 9명과 플레이 | [실행과 K/D/A 집계](docs/devlog/2026-12-02.md) |
+| 9봇 개인전 | Windows에서 `start-ffa-practice.cmd` 실행. Atrium 2번 방에서 봇 9명과 플레이 | [봇전 실행, K/D/A 집계와 자동 검증](docs/BotPractice.md) |
 | 부하 테스트 | 로컬은 `start-local-test.ps1`, EC2는 `start-aws-test.ps1` | [시나리오 → 봇 → 서버 계측 → 보고서](features/load-testing/README.md) |
 | 사용자 맵 리소스 생성 | `maps/input/`에 .blend를 넣고 `python features/map-generation/build_maps.py` 실행 | [원본 → JSON 리소스 → 서버와 Unity](features/map-generation/README.md) |
 
