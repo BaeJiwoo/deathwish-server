@@ -10,6 +10,10 @@ Stages 1 through 5 deliver connection, world admission, an admission response, a
 
 Current player synchronization work is tracked in [GitHub issue #1](https://github.com/BaeJiwoo/deathwish-server/issues/1): admission completion (Stage 5), authoritative movement input (Stage 6), and full world snapshots (Stage 7) are implemented on playerSync. Unity integration assets are provided under integrations/Unity; deployment and live validation in the separate client project remain follow-up work. Issue task checks describe implemented functionality; stage review acceptance remains governed by this plan. Physics and animation extensions remain in DevelopmentRoadmap.md.
 
+## Current checkpoint — room map loading
+
+On 2026-12-05 the user identified the room map loader as the work to resume. At startup the server reads the room configuration, selects each room’s map and parses its geometry and spawns. The first admission creates the Bepu simulation. Unity uses the map ID and CRC-32 in JoinAck to select and check its local geometry. Review the [map resource and YAML checkpoint](#map-resources-and-room-layout).
+
 ## Main integration checkpoint — 2026-11-16
 
 - The user requested merging the current playerSync implementation into main. The integration includes commits through 3689106 (Stages 5–7 and Unity integration assets); no new stage implementation is introduced.
@@ -291,7 +295,19 @@ Implemented for review. Message 23 pairs the queued camera ray with the displaye
 
 ## Map resources and room layout
 
-Implemented for review; not yet built or run. Registered maps live in `maps/<Name>/<Name>.json` (PhysicsLab = 1, Atrium = 2 in `GameMaps`). The server embeds each file, and the Unity installer copies the same files to `Resources/Maps/`. JoinAck now carries the map ID and the CRC-32 of the map JSON, and Unity selects the matching map and warns on a checksum mismatch. The server's default layout is Atrium in every room except the last, which is PhysicsLab; `SERVER_ROOM_MAPS` overrides it. `RoomManager` constructed without a layout keeps the earlier flat rooms with PhysicsLab last, which existing tests rely on. Spawn markers and jump pads in the map files remain unused.
+Registered maps live in `maps/<Name>/<Name>.json` (PhysicsLab = 1, Atrium = 2 in `GameMaps`). The server embeds each file, and the Unity installer copies the same files to `Resources/Maps/`. When creating the room, the server reads its map geometry and spawns. The first admission creates the physics simulation from that geometry. JoinAck carries the map ID and CRC-32. Unity selects the matching map and warns on a checksum mismatch. The shipped YAML chooses from Atrium and PhysicsLab independently per room at startup. `SERVER_ROOM_MAPS` can specify an explicit layout. Map spawn positions are used for admission and respawn. Jump-pad behaviour remains pending.
+
+### YAML startup configuration and random room maps - 2026-12-03
+
+- [ ] Implementation, verification and user review acceptance.
+- User authorized this single checkpoint under AGENTS.md. Read `server.yaml` at boot, validate configuration before creating rooms, and independently choose one map from the configured pool for each room. Keep that choice for the lifetime of the room.
+- Preserve CLI address/port and environment overrides, explicit `SERVER_ROOM_MAPS`, and legacy `.env` loading when no YAML file is available. Add `--config <path>` for an explicit required YAML file and include the default YAML in build/publish output.
+- Review criteria: YAML syntax/schema/value failures, override precedence, random selection within the pool, stable room ownership, matching JoinAck map/checksum, and existing configuration/admission regressions.
+- No live map reload, match-end world replacement, protocol changes or Unity changes in this checkpoint. Implementation and test results will be recorded before review; the checkbox remains open until user acceptance.
+- Implemented and verified. On December 5 the user requested integration into main. Release build completed with zero warnings/errors; `--server-config` passed legacy/YAML configuration, deterministic random pools and repeated EmbeddedChannel admission checks with matching map IDs/checksums. Published output passed YAML discovery, CLI/environment overrides, graceful shutdown, port reuse and invalid-startup checks.
+- On December 3 the full regression run timed out in the TCP shutdown test. On December 4 the full suite passed. On December 5 live TCP verified the map ID and CRC-32 across both rooms and a repeat admission. A Windows Unity test player exercised Atrium, PhysicsLab, an external PhysicsLab replacement, and the checksum mismatch warning. See [the map-loading review](devlog/2026-12-05.md).
+- Current map data correction: the server already consumes spawn positions from the JSON. Jump-pad metadata remains unused.
+
 ## Character movement
 
 Implemented for review. The world handles directional dashes, crouching with stand-up clearance, and sprinting. Unity requests locomotion snapshots for both the local player and other players in the room. The [movement rules](GameplaySystems.md) and [wire format](Protocol.md#locomotion) describe this stage.

@@ -35,7 +35,10 @@ static class GameServerTests
         var clock = new ManualTimeProvider();
         using var cancellation = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var server = new GameServer(new ServerOptions(port: port, tickRate: 10), clock);
+        // Lifecycle and direct player-ray checks require an unobstructed floor, independent of the default map.
+        var options = new ServerOptions(port: port, tickRate: 10,
+            roomMaps: new[] { GameMaps.FLAT, GameMaps.PHYSICS_LAB });
+        var server = new GameServer(options, clock);
         Task running = server.RunAsync(cancellation.Token);
         try
         {
@@ -83,7 +86,8 @@ static class GameServerTests
                 {
                     await Task.Delay(1, deadline.Token);
                 }
-                Require(report!.Contains($"hit player {secondAck.PlayerId} "), "Closest other player in camera ray");
+                Require(report!.Contains($"hit player {secondAck.PlayerId} "),
+                    $"Closest other player in camera ray; expected player {secondAck.PlayerId}, received: {report}");
                 Require(!second.TryReadRaycastResult(out _), "Raycast result is private to requester");
                 clock.Advance(TimeSpan.FromMilliseconds(100));
                 await clock.NextDelayAsync();

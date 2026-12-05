@@ -67,7 +67,7 @@ $env:SERVER_ROOM_COUNT = '2'
 dotnet run --project src/DeathWish.Server -- 127.0.0.1 17779
 ```
 
-`.env` 또는 프로세스 환경변수에 `SERVER_TICK_RATE=60`을 설정하면 서버 재시작 후 모든 방의 목표 틱 레이트가 60Hz로 바뀝니다. 기본값은 30Hz이며, 자세한 설정은 [실행 문서](docs/Protocol.md#run)를 참조합니다.
+[server.yaml](server.yaml)을 부팅 시 읽어 방 개수와 랜덤 맵 후보를 정합니다. 각 방은 후보 중 하나를 독립적으로 선택하며 서버를 재시작할 때 다시 선택합니다. `server.tickRate: 60` 또는 프로세스 환경변수 `SERVER_TICK_RATE=60`을 설정하면 목표 틱 레이트가 60Hz로 바뀝니다. 실행 인자와 환경변수가 YAML보다 우선하며, 기존 `.env`는 YAML이 없을 때만 사용합니다. 자세한 설정과 `--config` 사용법은 [실행 문서](docs/Protocol.md#run)를 참조합니다.
 
 `Ctrl+C`로 서버를 종료합니다. 잘못된 인자나 포트 바인딩 실패는 표준 오류에 출력되며 종료 코드는 1입니다.
 

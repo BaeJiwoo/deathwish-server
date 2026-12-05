@@ -197,32 +197,53 @@ One request may be outstanding. The console applies five-second connect/request 
 
 ## Run
 
-Run from the repository root. ServerOptionsLoader reads `.env` from the current working
-directory and creates immutable ServerOptions before any networking resources are allocated.
-Configuration precedence is CLI address/port > process environment > `.env` > code defaults.
-Room count and tick rate are not CLI arguments. Missing `.env` files are allowed; malformed files, unreadable
-files, and invalid effective settings stop startup with a configuration error and exit code 1.
-Only effective values are validated after precedence resolution; file syntax is always checked.
+Run from the repository root. ServerOptionsLoader reads [server.yaml](../server.yaml) once at boot
+and creates immutable ServerOptions, including all room map choices, before any rooms or networking
+resources are allocated. A working-directory `server.yaml` takes priority over the copy beside the
+server executable. Build and publish output include the YAML file.
 
-Copy `.env.example` to `.env` for a fresh checkout:
+```yaml
+server:
+  address: "127.0.0.1"
+  port: 7777
+  tickRate: 30
+  gravityMetersPerSecondSquared: 9.81
+rooms:
+  count: 2
+  mapSelection:
+    mode: random
+    pool: [Atrium, PhysicsLab]
+```
+
+Each room independently samples the pool once, with equal probability and with replacement. The selected
+map remains fixed while that room exists, including after players leave. Restarting makes new choices;
+there is no match-end reroll or live file reload. Pool entries are registered map names (case-insensitive);
+Flat is also supported. Empty pools, duplicate map names, unknown maps and unsupported selection modes
+are rejected. Omitting mapSelection retains the earlier layout: Atrium except PhysicsLab in the last room.
+Terrain remains in the embedded JSON resources; YAML does not supply new geometry or download it to clients.
+
+Configuration precedence is CLI address/port > process environment > YAML > code defaults. Existing
+environment names remain supported, including `SERVER_ROOM_COUNT`, `SERVER_TICK_RATE`, gravity and
+`DEATHWISH_PRACTICE_ROOM`. Set `SERVER_ROOM_MAPS=Atrium,Flat,PhysicsLab` for an explicit layout instead
+of random selection. It must match the effective room count; it determines that count only when neither
+YAML nor the environment supplies a count. A blank map list uses the YAML pool, or the legacy layout
+when no pool is configured. YAML schema and pool validity are always checked, including with overrides.
+
+Use an explicit file with `dotnet run --project src/DeathWish.Server -- --config path/to/server.yaml`.
+The address and port may follow the file option, for example `--config server.yaml 0.0.0.0 17779`.
+An explicit missing file is an error; an implicit missing YAML falls back to the working-directory `.env`.
+When YAML exists, `.env` is ignored rather than merged. Local `.env` files are not migrated or modified
+automatically. Room count and tick rate are not positional CLI arguments.
+
+Malformed YAML, duplicate/unknown keys, invalid scalar types, unreadable files and invalid effective
+settings stop startup with exit code 1 before listening. YAML parsing errors include file, line and column;
+value errors identify the setting. Change rooms.count or server.tickRate and restart without rebuilding.
+The startup line lists the chosen map of every room. To verify configuration and admission, run:
 
 ```powershell
-Copy-Item .env.example .env
+dotnet run --project tests/DeathWish.ConnectionTests -c Release -- --server-config
 ```
 
-```dotenv
-SERVER_ADDRESS=127.0.0.1
-SERVER_PORT=7777
-SERVER_ROOM_COUNT=2
-SERVER_TICK_RATE=30
-```
-
-Change SERVER_ROOM_COUNT to 10 and restart to create rooms 1 through 10 without rebuilding.
-By default every room except the last uses Atrium and the last room uses PhysicsLab; a single room is PhysicsLab.
-Set `SERVER_ROOM_MAPS` to a comma-separated list such as `Atrium,Flat,PhysicsLab` to choose each room's map
-(case-insensitive). The list alone also sets the room count; with SERVER_ROOM_COUNT both must agree. A blank value keeps the default.
-The startup line lists the map of every room.
-Change SERVER_TICK_RATE to 60 and restart to target 60 world updates per second in every room.
 Address must be an IP literal, port must be 1 through 65535, and room count and tick rate must be
 positive int32 values. Code defaults are 127.0.0.1, 7777, 2 rooms, and 30 Hz. Options are read only
 at startup. Actual timing depends on scheduler resolution and workload; a positive tick rate is
@@ -233,7 +254,7 @@ position. Each room allows at most 1024 outstanding admissions (pending, active,
 removal), and processes at most 128 world commands per tick. Each admission reserves its own
 Leave command, so full admission capacity cannot drop cleanup. These are code defaults rather
 than environment options. The complete ordering and shutdown contract is in [WorldAdmissionDesign.md](WorldAdmissionDesign.md).
-The minimal `.env` reader supports KEY=VALUE, blank lines, full-line # comments, whitespace,
+The compatibility `.env` reader supports KEY=VALUE, blank lines, full-line # comments, whitespace,
 single/double-quoted literal values, and trailing # comments (unquoted comments require preceding
 whitespace). Duplicate keys use the last value. Keys are case-sensitive in the file; unrelated
 valid keys are ignored. No variable expansion, escape processing, multiline values, or export

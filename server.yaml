@@ -1,0 +1,14 @@
+# Read once at startup. Environment variables and CLI address/port override these values.
+server:
+  address: "127.0.0.1"
+  port: 7777
+  tickRate: 30
+  gravityMetersPerSecondSquared: 9.81
+
+rooms:
+  count: 2
+  mapSelection:
+    mode: random
+    pool:
+      - Atrium
+      - PhysicsLab

@@ -6,41 +6,67 @@ namespace DeathWish.Server;
 
 public static class ServerOptionsLoader
 {
-    /// <summary>Loads CLI, environment, file, then defaults. Relative file paths use the working directory.</summary>
-    public static ServerOptions Load(string[] args, string envFilePath = ".env")
+    private const string YAML_FILE_NAME = "server.yaml";
+    private const string USAGE = "Usage: DeathWish.Server [--config path] [IP address] [port 1-65535]";
+
+    /// <summary>
+    /// Reads configuration once and chooses the room maps before networking starts. Precedence is CLI address/port,
+    /// process environment, YAML, then defaults. The legacy .env is read only when YAML is absent.
+    /// Relative paths use the working directory; an implicit YAML also falls back to the executable directory.
+    /// </summary>
+    public static ServerOptions Load(string[] args, string envFilePath = ".env", string? yamlFilePath = null)
+        => Load(args, envFilePath, yamlFilePath, Random.Shared);
+
+    internal static ServerOptions Load(string[] args, string envFilePath, string? yamlFilePath, Random random)
     {
         ArgumentNullException.ThrowIfNull(args);
-        if (args.Length > 2) throw new ArgumentException("Usage: DeathWish.Server [IP address] [port 1-65535]");
+        ArgumentNullException.ThrowIfNull(random);
+        (string[] positional, string? explicitPath) = ParseArguments(args);
+        string path = explicitPath ?? yamlFilePath ?? FindDefaultYaml();
+        ServerYamlConfiguration? yaml = ServerYamlConfiguration.Load(path, explicitPath is not null);
+        IReadOnlyList<byte>? mapPool = yaml?.GetMapPool();
 
-        var values = ReadFile(envFilePath);
+        Dictionary<string, string> values = yaml?.GetValues() ?? ReadFile(envFilePath);
         string? ResolveOptional(string key)
             => Environment.GetEnvironmentVariable(key) ?? values.GetValueOrDefault(key);
         string Resolve(string key, string fallback)
             => ResolveOptional(key) ?? fallback;
 
-        string address = args.ElementAtOrDefault(0) ?? Resolve("SERVER_ADDRESS", ServerOptions.DefaultAddress);
-        string portText = args.ElementAtOrDefault(1) ?? Resolve("SERVER_PORT", ServerOptions.DefaultPort.ToString(CultureInfo.InvariantCulture));
+        string address = positional.ElementAtOrDefault(0) ?? Resolve("SERVER_ADDRESS", ServerOptions.DefaultAddress);
+        string portText = positional.ElementAtOrDefault(1) ?? Resolve("SERVER_PORT", ServerOptions.DefaultPort.ToString(CultureInfo.InvariantCulture));
         string? roomCountText = ResolveOptional("SERVER_ROOM_COUNT");
         byte[]? roomMaps = ParseRoomMaps(ResolveOptional("SERVER_ROOM_MAPS"));
         // A map list alone also sets the room count; both together must agree.
         string roomText = roomCountText ??
             (roomMaps?.Length ?? ServerOptions.DefaultRoomCount).ToString(CultureInfo.InvariantCulture);
         string tickText = Resolve("SERVER_TICK_RATE", ServerOptions.DefaultTickRate.ToString(CultureInfo.InvariantCulture));
-        if (!IPAddress.TryParse(address, out _)) throw new ArgumentException("SERVER_ADDRESS must be an IP address.");
+        if (!IPAddress.TryParse(address, out _))
+        {
+            throw new ArgumentException("SERVER_ADDRESS / server.address must be an IP address.");
+        }
         if (!int.TryParse(portText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int port) || port is < 1 or > 65535)
-            throw new ArgumentException("SERVER_PORT must be an integer from 1 to 65535.");
+        {
+            throw new ArgumentException("SERVER_PORT / server.port must be an integer from 1 to 65535.");
+        }
         if (!int.TryParse(roomText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int roomCount) || roomCount < 1)
-            throw new ArgumentException("SERVER_ROOM_COUNT must be a positive integer.");
+        {
+            throw new ArgumentException("SERVER_ROOM_COUNT / rooms.count must be a positive integer.");
+        }
         if (roomMaps is not null && roomMaps.Length != roomCount)
-            throw new ArgumentException("SERVER_ROOM_MAPS must list exactly SERVER_ROOM_COUNT maps.");
+        {
+            throw new ArgumentException("SERVER_ROOM_MAPS must list exactly SERVER_ROOM_COUNT / rooms.count maps.");
+        }
         if (!int.TryParse(tickText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int tickRate) || tickRate < 1)
-            throw new ArgumentException("SERVER_TICK_RATE must be a positive integer.");
+        {
+            throw new ArgumentException("SERVER_TICK_RATE / server.tickRate must be a positive integer.");
+        }
 
         string gravityText = Resolve("SERVER_GRAVITY_METERS_PER_SECOND_SQUARED",
             ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED.ToString(CultureInfo.InvariantCulture));
-        if (!float.TryParse(gravityText, NumberStyles.Float, CultureInfo.InvariantCulture, out float gravityMetersPerSecondSquared))
+        if (!float.TryParse(gravityText, NumberStyles.Float, CultureInfo.InvariantCulture, out float gravityMetersPerSecondSquared) ||
+            !float.IsFinite(gravityMetersPerSecondSquared) || gravityMetersPerSecondSquared < 0)
         {
-            throw new ArgumentException("SERVER_GRAVITY_METERS_PER_SECOND_SQUARED must be a nonnegative finite number.");
+            throw new ArgumentException("SERVER_GRAVITY_METERS_PER_SECOND_SQUARED / server.gravityMetersPerSecondSquared must be a nonnegative finite number.");
         }
 
         string? practiceText = ResolveOptional("DEATHWISH_PRACTICE_ROOM");
@@ -54,7 +80,51 @@ public static class ServerOptionsLoader
             }
             practiceRoomId = roomId;
         }
+
+        if (roomMaps is null && mapPool is not null)
+        {
+            roomMaps = new byte[roomCount];
+            for (int index = 0; index < roomMaps.Length; index++)
+            {
+                roomMaps[index] = mapPool[random.Next(mapPool.Count)];
+            }
+        }
         return new ServerOptions(address, port, roomCount, tickRate, gravityMetersPerSecondSquared, roomMaps, practiceRoomId);
+    }
+
+    private static string FindDefaultYaml()
+    {
+        if (File.Exists(YAML_FILE_NAME))
+        {
+            return YAML_FILE_NAME;
+        }
+        return Path.Combine(AppContext.BaseDirectory, YAML_FILE_NAME);
+    }
+
+    private static (string[] Positional, string? ConfigPath) ParseArguments(string[] args)
+    {
+        var positional = new List<string>();
+        string? configPath = null;
+        for (int index = 0; index < args.Length; index++)
+        {
+            string argument = args[index];
+            if (argument == "--config")
+            {
+                if (configPath is not null || index + 1 == args.Length || string.IsNullOrWhiteSpace(args[index + 1]) ||
+                    args[index + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    throw new ArgumentException(USAGE);
+                }
+                configPath = args[++index];
+                continue;
+            }
+            if (argument.StartsWith("--", StringComparison.Ordinal) || positional.Count == 2)
+            {
+                throw new ArgumentException(USAGE);
+            }
+            positional.Add(argument);
+        }
+        return (positional.ToArray(), configPath);
     }
 
     /// <summary>Parses a comma-separated map list such as "Atrium, Flat, PhysicsLab"; blank means the default layout.</summary>

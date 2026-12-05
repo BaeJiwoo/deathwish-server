@@ -42,6 +42,14 @@ if (args.Length == 3 && args[0] == "--moving-aim")
     return 0;
 }
 
+if (args.Length == 1 && args[0] == "--server-config")
+{
+    ServerOptionsTests.Run();
+    ServerYamlTests.Run();
+    MapResourceTests.Run();
+    return 0;
+}
+
 if (args.Length == 1 && args[0] == "--practice-room")
 {
     PracticeRoomTests.Run();
@@ -65,6 +73,7 @@ if (args.Length == 1 && args[0] == "--muzzle-shots")
 
 MatchmakingTests.Run();
 ServerOptionsTests.Run();
+ServerYamlTests.Run();
 GravityTests.Run();
 PrimitiveTests.Run();
 BepuMovementTests.Run();

@@ -12,7 +12,7 @@ python features/map-generation/build_maps.py
 
 충돌 메시는 `Collision`이라는 이름의 컬렉션(하위 컬렉션 포함)에 넣는다. 이 컬렉션이 있으면 그 안의 메시만 내보내고, 밖에 있는 메시는 화면 장식으로 보고 건너뛴다. 건너뛴 개수는 변환 로그에 출력된다. 경고선도 충돌 메시에만 생성한다. `Collision` 컬렉션이 없는 이전 원본(PhysicsLab, TeamDeathmatch)은 지금처럼 모든 메시를 내보내며, 출력은 바이트 단위로 같다. 컬렉션은 있는데 메시가 없으면 변환이 실패한다. 텍스처와 조명은 이 형식의 범위 밖이다. 변환 코드는 [공통 메시 익스포터](../../tools/physics_lab/export_map.py)에서 관리한다.
 
-`Spawn`·`JumpPad`로 시작하는 Empty는 선택 항목인 `spawns`·`jumpPads` 배열로 기록된다. 서버와 Unity는 아직 이 배열을 사용하지 않으며, 모르는 키로 무시한다. 필드 설명은 [Atrium 설계 문서](../../docs/AtriumMapDesign.md#맵-json-확장)에 있다.
+`Spawn`·`JumpPad`로 시작하는 Empty는 선택 항목인 `spawns`·`jumpPads` 배열로 기록된다. 서버는 `spawns`의 위치를 입장과 리스폰에 사용하며, `jumpPads`는 아직 사용하지 않는다. 필드 설명은 [Atrium 설계 문서](../../docs/AtriumMapDesign.md#맵-json-확장)에 있다.
 
 ### 개인전 맵 검사
 
@@ -31,7 +31,7 @@ python features/map-generation/plot_map.py maps/generated/Atrium.json atrium-pla
 | --- | --- |
 | 원본 편집 | 에셋 저장소 `Map/Atrium.blend`, 충돌 메시는 `Collision` 컬렉션 |
 | 내보내기·검사·교체 | `python features/map-generation/publish_map.py Atrium`. Blender 변환과 `verify_arena.py`를 모두 통과해야 `maps/Atrium/Atrium.json`을 바꾼다. |
-| 서버 반영 | 서버를 다시 빌드한다. 방별 맵은 [실행 설정](../../docs/Protocol.md#run)의 `SERVER_ROOM_MAPS`로 정하며, 기본값은 마지막 방만 PhysicsLab이고 나머지는 Atrium이다. |
+| 서버 반영 | 지형 JSON을 바꾸면 서버를 다시 빌드한다. [server.yaml](../../server.yaml)의 `rooms.mapSelection.pool`에서 방마다 부팅 시 맵을 랜덤 선택한다. 환경변수 `SERVER_ROOM_MAPS`로 고정 배치를 지정할 수 있다. [실행 설정](../../docs/Protocol.md#run) |
 | Unity 반영 | `Install.ps1`을 다시 실행한다. 프로토콜 DLL, `SyncTestClient.cs`, 맵 JSON과 `.meta`가 함께 갱신된다. |
 
 새 맵을 등록하려면 `GameMaps.cs`에 번호를 추가하고, 서버 `.csproj`의 내장 리소스, `Install.ps1`과 `integrations/Unity/Resources/Maps/`의 `.meta`, `publish_map.py`의 목록에 같은 이름을 넣는다.

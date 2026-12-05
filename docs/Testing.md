@@ -45,7 +45,7 @@ Listening on 127.0.0.1:7777. Rooms: 2. Tick rate: 30 Hz. Press Ctrl+C to stop.
 | 최대 이동 속도 | 초당 5m |
 | 이동 입력 만료 | 새 입력이 없으면 250ms 후 정지 |
 
-설정 우선순위는 **주소·포트 실행 인자 → 프로세스 환경변수 → `.env` → 코드 기본값**입니다. 설정은 서버 시작 시 읽습니다. `.env`가 없어도 실행되지만, 파일이 있다면 문법 오류가 없어야 합니다.
+서버는 시작할 때 **주소·포트 실행 인자 → 프로세스 환경변수 → `server.yaml` → 코드 기본값** 순서로 설정을 적용합니다. 기본 YAML 파일을 찾지 못하면 작업 폴더의 `.env`를 읽습니다.
 
 ## 3. 기본 접속·Echo·방 입장 — 터미널 B
 
@@ -188,7 +188,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Verify-UnityInstall.
 | --- | --- |
 | 접속 거부 또는 연결 시간 초과 | 서버의 Listening 로그, IP·포트 일치 여부. 클라이언트 접속·입장은 5초 제한 |
 | 서버 포트 바인딩 실패 | 같은 주소·포트의 서버를 중복 실행했는지 확인. 기존 서버는 해당 터미널에서 Ctrl+C로 종료 |
-| `Server configuration error` | `.env` 문법과 유효한 설정값 확인. 방 개수·틱 레이트는 양수 |
+| `Server configuration error` | 시작 시 읽은 YAML 또는 `.env`의 문법과 설정값을 확인합니다. 방 개수·틱 레이트는 양수여야 합니다. |
 | VS Code에서 `/wasd` 거부 | `mockclient/Start-MockClient.ps1`로 독립 콘솔 실행 |
 | MockClient의 Tick 또는 Players가 0 | `/join 1` 직후 `World ready`가 출력되는지 확인 |
 | Unity에서 움직이지 않음 | 매치에 들어간 뒤 **계속하기**, Game 뷰 포커스, Active Input Handling 설정 확인 |
