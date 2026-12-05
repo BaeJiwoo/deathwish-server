@@ -43,7 +43,10 @@ internal static class MapResourceTests
             "Atrium collision meshes");
         byte[] embedded = ReadEmbedded("Atrium");
         Require(atrium.Checksum != 0 && atrium.Checksum == GameMaps.ComputeChecksum(embedded), "Atrium checksum matches its embedded JSON");
-        byte[] windowsCheckout = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(embedded).Replace("\n", "\r\n"));
+        string lfText = Encoding.UTF8.GetString(embedded).Replace("\r\n", "\n");
+        byte[] unixCheckout = Encoding.UTF8.GetBytes(lfText);
+        byte[] windowsCheckout = Encoding.UTF8.GetBytes(lfText.Replace("\n", "\r\n"));
+        Require(GameMaps.ComputeChecksum(unixCheckout) == atrium.Checksum, "An LF checkout of the same map has the same checksum");
         Require(GameMaps.ComputeChecksum(windowsCheckout) == atrium.Checksum, "A CRLF checkout of the same map has the same checksum");
 
         MapResource lab = MapResources.Load(GameMaps.PHYSICS_LAB);
