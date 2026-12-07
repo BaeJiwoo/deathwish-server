@@ -178,7 +178,7 @@ internal static partial class AnimationWorldTests
             }
         }
         Require(reply != null, "Missing shot result");
-        byte health = world.GetPlayers().Single(p => p.PlayerId == target.PlayerId).Health;
+        ushort health = world.GetPlayers().Single(p => p.PlayerId == target.PlayerId).Health;
         if (ray.ViewTime is ShotViewTime view)
         {
             long renderUs = (long)Math.Round(capture.GetProperty("renderTimeSeconds").GetDouble() * 1_000_000);

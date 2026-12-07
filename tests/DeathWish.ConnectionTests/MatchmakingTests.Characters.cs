@@ -231,6 +231,14 @@ internal static partial class MatchmakingTests
             var client = match.Connect();
             Send(client, PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(AUTO, id)));
             match.Tick();
+            ushort expectedHealth = id == CharacterId.Bob ? (ushort)300 : id == CharacterId.Ember ? (ushort)240 : (ushort)270;
+            Require(world.GetPlayers().Single().Health == expectedHealth, $"Shipped health for {id}");
+            for (int tick = 0; tick < 4; tick++)
+            {
+                match.Tick();
+            }
+            GaitPlayer confirmed = LatestCharacters(client).Players.Single();
+            Require(confirmed.Health == expectedHealth && confirmed.MaxHealth == expectedHealth, $"Confirmed health for {id}");
             float start = world.GetPlayers().Single().Position.X;
             Send(client, PacketCodec.EncodeMoveInput(new MoveInput(1, 1, 0)));
             for (int tick = 0; tick < 30; tick++) match.Tick();
@@ -244,7 +252,7 @@ internal static partial class MatchmakingTests
         for (int tick = 0; tick < 4; tick++) practice.Tick();
         var frame = LatestCharacters(human);
         Require(frame.Players.Count == 10 && frame.Players.Count(p => p.Character == CharacterId.Bob) == 9 &&
-            frame.Players.Single(p => p.Character == CharacterId.Jade).MaxHealth == 90, "Selected human alongside nine default practice bots");
+            frame.Players.Single(p => p.Character == CharacterId.Jade).MaxHealth == 270, "Selected human alongside nine default practice bots");
     }
 
     private static void Send(EmbeddedChannel channel, byte[] frame) => channel.WriteInbound(Unpooled.WrappedBuffer(frame));

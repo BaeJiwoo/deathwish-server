@@ -64,7 +64,7 @@ public sealed partial class GameWorld
                     player.QueuedSkillDash = new Vector3(MathF.Sin(radians), 0, MathF.Cos(radians));
                     break;
                 case SkillId.Recover when equipped && now >= player.NextSkillAtMicroseconds && player.State.Health < player.MaxHealth:
-                    player.State = player.State with { Health = (byte)Math.Min(player.MaxHealth, player.State.Health + skill.HealAmount) };
+                    player.State = player.State with { Health = (ushort)Math.Min(player.MaxHealth, player.State.Health + skill.HealAmount) };
                     player.NextSkillAtMicroseconds = now + skill.CooldownMicroseconds;
                     healthChanged = true;
                     break;

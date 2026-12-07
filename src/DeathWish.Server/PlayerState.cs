@@ -7,7 +7,7 @@ namespace DeathWish.Server;
 public readonly record struct PlayerState(long PlayerId, Guid SessionId, Vector3 Position)
 {
     public CharacterId Character { get; init; }
-    public byte Health { get; init; } = GaitPlayer.MAX_HEALTH;
+    public ushort Health { get; init; } = GaitPlayer.MAX_HEALTH;
     public uint Life { get; init; }
     public bool IsAlive => Health > 0;
 }

@@ -154,9 +154,9 @@ namespace DeathWish.Client
         private bool _isPracticeLaunch;
         private int _generation;
 
-        public byte LocalMaxHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
-        public byte LocalHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
-        public event Action<byte> LocalHealthChanged;
+        public ushort LocalMaxHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
+        public ushort LocalHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
+        public event Action<ushort> LocalHealthChanged;
         public CombatScore LocalScore { get; private set; }
         public event Action<CombatScore> LocalScoreChanged;
         private bool _teamMode;
@@ -165,6 +165,33 @@ namespace DeathWish.Client
         private bool CanPlay => !_teamMode || TeamMatch?.Phase == MatchPhase.Playing;
 
         /// <summary>Projects a living remote player's nameplate on the Unity main thread.</summary>
+        /// <summary>Reads the latest confirmed roster on Unity's main thread.</summary>
+        public string GetMatchOverview()
+        {
+            var text = new System.Text.StringBuilder();
+            TeamMatchState state = TeamMatch;
+            text.AppendLine(state == null ? "MATCH STATUS" : $"BLUE {state.BlueScore}   —   {state.RedScore} RED");
+            if (state != null)
+            {
+                int seconds = Math.Max(0, (int)Math.Ceiling((state.DeadlineMicroseconds - state.NowMicroseconds) / 1_000_000d));
+                text.AppendLine($"{state.Phase}    {seconds / 60}:{seconds % 60:00}");
+            }
+            text.AppendLine();
+            foreach (var player in _combatPlayers.Values)
+            {
+                if (!_positions.ContainsKey(player.PlayerId))
+                {
+                    continue;
+                }
+                string team = state == null ? "PLAYER" : state.TeamOf(player.PlayerId).ToString().ToUpperInvariant();
+                string self = player.PlayerId == _playerId ? "  (YOU)" : "";
+                text.AppendLine($"{team}  #{player.PlayerId}  {player.Character}{self}    {player.Health}/{player.MaxHealth} HP");
+            }
+            text.AppendLine();
+            text.Append($"YOUR K / D / A    {LocalScore.Kills} / {LocalScore.Deaths} / {LocalScore.Assists}");
+            return text.ToString();
+        }
+
         public bool TryGetTeamLabel(long id, out Vector3 screen)
         {
             screen = Vector3.zero;
@@ -197,7 +224,7 @@ namespace DeathWish.Client
             }
         }
 
-        private void SetLocalHealth(byte health, byte maximum = GaitPlayer.MAX_HEALTH)
+        private void SetLocalHealth(ushort health, ushort maximum = GaitPlayer.MAX_HEALTH)
         {
             _damageScreen?.SetHealth(health, maximum);
             if (LocalHealth == health && LocalMaxHealth == maximum)

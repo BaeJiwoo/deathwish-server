@@ -24,7 +24,7 @@ internal static partial class AnimationWorldTests
             Tick(world, 4);
             long FrameTime(long tick) => (long)Math.Round(tick * (double)TICK_SECONDS * 1_000_000);
             ShotViewTime Latest() => At(FrameTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
-            byte TargetHealth() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
+            ushort TargetHealth() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
             string Fire(Vector3 origin, Vector3 direction, ShotViewTime time)
             {
                 return FireRendered(world, shooter, origin - feet, direction, time);
@@ -215,7 +215,7 @@ internal static partial class AnimationWorldTests
         {
             File.WriteAllText(path, mapJson);
             Environment.SetEnvironmentVariable(MAP_VARIABLE, path);
-            return new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), characters: characters);
+            return new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), characters: characters ?? EquippedCharacterFixture.Catalog);
         }
         finally
         {

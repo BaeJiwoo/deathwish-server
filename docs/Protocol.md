@@ -486,3 +486,7 @@ The shipped client leaves the HUD unsubscribed. A player without an equipped ski
 A character-bearing scored join with room ID 2147483647 selects the dedicated Atrium team room. Ordinary auto-join and practice retain their existing capacity. A successful join response and JoinAck precede the first team state. An unavailable seat returns RoomFull.
 
 TeamMatchState (36) is an 82-byte payload in network byte order. In sequence it contains match ID, current simulation time and phase deadline (three int64 values, both times in microseconds), phase and winner (one byte each), blue and red kills (two int32 values), then six int64 player IDs. The first three slots belong to Blue and the last three to Red. Zero is an empty slot. Phase values are Waiting 0, Countdown 1, Playing 2 and Finished 3. Winner values are None 0, Blue 1 and Red 2. None in a finished game means a draw. Match IDs are unique within a server run. Team state is ordered, and character position snapshots continue to use their existing replaceable slot.
+
+### Character health width update, 2026-12-08
+
+CharacterWorldSnapshot records now carry actual health as an unsigned big-endian 16-bit integer at the former health offset. The following life counter remains unsigned 32-bit and shifts by one byte. The final character ID is followed by unsigned big-endian 16-bit maximum health. Each character record grows by two bytes. Both endpoints must use the updated protocol assembly. Combat and locomotion snapshots retain their existing byte-sized normalized health representation.

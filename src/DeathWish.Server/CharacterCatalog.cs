@@ -4,7 +4,7 @@ using YamlDotNet.Serialization.NamingConventions;
 
 namespace DeathWish.Server;
 
-internal sealed record CharacterProfile(byte MaxHealth, float MoveSpeedMetersPerSecond, SkillDefinition? Skill);
+internal sealed record CharacterProfile(ushort MaxHealth, float MoveSpeedMetersPerSecond, SkillDefinition? Skill);
 internal sealed record SkillDefinition(SkillId Id, long CooldownMicroseconds, byte HealAmount, float DashSpeedMetersPerSecond);
 
 internal sealed class CharacterCatalog
@@ -58,7 +58,7 @@ internal sealed class CharacterCatalog
     private sealed class CharacterData
     {
         public string? Id { get; set; }
-        public byte MaxHealth { get; set; }
+        public ushort MaxHealth { get; set; }
         public float MoveSpeedMetersPerSecond { get; set; }
         public string? Skill { get; set; }
     }

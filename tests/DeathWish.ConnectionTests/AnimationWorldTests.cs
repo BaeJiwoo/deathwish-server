@@ -111,7 +111,7 @@ internal static partial class AnimationWorldTests
     private static void VerifyCombatLifecycle()
     {
         var sessions = new SessionManager();
-        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider());
+        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), characters: EquippedCharacterFixture.Catalog);
         GameWorld world = rooms.GetWorlds()[0];
         var shooter = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
         var victim = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));

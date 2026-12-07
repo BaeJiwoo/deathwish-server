@@ -29,7 +29,7 @@ internal static partial class AnimationWorldTests
             Tick(world, TICKS_PER_SNAPSHOT);
             Vector3 Chest() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Position + Vector3.UnitY * 1.2f;
             Vector3 ShooterFeet() => world.GetPlayers().Single(p => p.PlayerId == a.PlayerId).Position;
-            byte Health() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
+            ushort Health() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
             ShotViewTime Latest() => At(BarrierTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
             var camera = new Vector3(1.3f, 1.4f, -2f);
             var muzzle = new Vector3(0.2f, 1.4f, 0.72f);
@@ -88,7 +88,7 @@ internal static partial class AnimationWorldTests
     private static void VerifyAtriumPillarClearance()
     {
         var sessions = new SessionManager();
-        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), roomMaps: [GameMaps.ATRIUM]);
+        var rooms = new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), roomMaps: [GameMaps.ATRIUM], characters: EquippedCharacterFixture.Catalog);
         GameWorld world = rooms.GetWorlds().Single();
         world.UsesMapSpawns = false;
         var shooter = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
@@ -98,7 +98,7 @@ internal static partial class AnimationWorldTests
             JoinAck a = Join(shooter, world, SnapshotMode.ScoredCombat);
             JoinAck b = Join(target, world, SnapshotMode.ScoredCombat);
             Vector3 Feet(long id) => world.GetPlayers().Single(player => player.PlayerId == id).Position;
-            byte Health() => world.GetPlayers().Single(player => player.PlayerId == b.PlayerId).Health;
+            ushort Health() => world.GetPlayers().Single(player => player.PlayerId == b.PlayerId).Health;
             ShotViewTime Latest() => At(BarrierTime(world.CurrentTick / TICKS_PER_SNAPSHOT * TICKS_PER_SNAPSHOT));
             var camera = new Vector3(1.55f, 1.55f, -3.3f);
             var muzzle = new Vector3(0.21f, 1.47f, 0.74f);

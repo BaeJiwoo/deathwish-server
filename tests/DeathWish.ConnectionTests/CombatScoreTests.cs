@@ -38,9 +38,10 @@ internal static partial class AnimationWorldTests
 
             Shoot(helper, helperAck);
             Shoot(helper, helperAck);
-            Shoot(killer, killerAck);
-            Shoot(killer, killerAck);
-            Shoot(killer, killerAck);
+            while (world.GetPlayers().Single(p => p.PlayerId == victimAck.PlayerId).IsAlive)
+            {
+                Shoot(killer, killerAck);
+            }
             ExpectScore(victim, 0, 1, 0);
             ExpectScore(killer, 1, 0, 0);
             ExpectScore(helper, 0, 0, 1);
@@ -49,9 +50,10 @@ internal static partial class AnimationWorldTests
             Tick(world, 250);
             Shoot(helper, helperAck);
             Tick(world, 160);
-            Shoot(killer, killerAck);
-            Shoot(killer, killerAck);
-            Shoot(killer, killerAck);
+            while (world.GetPlayers().Single(p => p.PlayerId == victimAck.PlayerId).IsAlive)
+            {
+                Shoot(killer, killerAck);
+            }
             ExpectScore(victim, 0, 2, 0);
             ExpectScore(killer, 2, 0, 0);
             Require(!ReadScores(helper).Any(), "Damage outside the five-second window earns no new assist");

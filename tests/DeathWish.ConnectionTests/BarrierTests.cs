@@ -174,7 +174,7 @@ internal static partial class AnimationWorldTests
             SubscribeBarriers(caster);
             SubscribeBarriers(target);
             Vector3 TargetFeet() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Position;
-            byte Health() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
+            ushort Health() => world.GetPlayers().Single(p => p.PlayerId == b.PlayerId).Health;
             SendMovement(target, 0, 0, -1);
             Tick(world, 5);
             SendMovement(target, 1, 0, 0);

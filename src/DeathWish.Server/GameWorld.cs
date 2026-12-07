@@ -843,7 +843,7 @@ public sealed partial class GameWorld
 
     private void ApplyShotDamage(WorldAdmission firingAdmission, WorldPlayer shooter, WorldAdmission targetAdmission, WorldPlayer target)
     {
-        target.State = target.State with { Health = (byte)Math.Max(0, target.State.Health - SHOT_DAMAGE) };
+        target.State = target.State with { Health = (ushort)Math.Max(0, target.State.Health - SHOT_DAMAGE) };
         if (target.State.IsAlive)
         {
             target.LastDamageByPlayerId[shooter.State.PlayerId] = SimulationTimeMicroseconds;
@@ -968,7 +968,7 @@ public sealed partial class GameWorld
         internal long ProtectedUntilMicroseconds { get; set; }
         internal CharacterProfile Profile { get; } = profile;
         internal float DashSpeed { get; set; }
-        internal byte MaxHealth => Profile.MaxHealth;
+        internal ushort MaxHealth => Profile.MaxHealth;
         internal float WalkSpeed => Profile.MoveSpeedMetersPerSecond;
         internal Vector3? QueuedSkillDash { get; set; }
         internal BodyHandle Body { get; set; } = body;

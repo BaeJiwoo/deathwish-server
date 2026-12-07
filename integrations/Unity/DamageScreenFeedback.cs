@@ -19,7 +19,7 @@ namespace DeathWish.Client
         private float[] _shownAtSeconds;
         private float _injury = -1f;
 
-        internal void SetHealth(byte health, byte maximum = GaitPlayer.MAX_HEALTH)
+        internal void SetHealth(ushort health, ushort maximum = GaitPlayer.MAX_HEALTH)
         {
             float injury = Mathf.Clamp01(1f - health / (float)maximum);
             if (_vignette == null || _injury == injury)

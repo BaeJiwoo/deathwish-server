@@ -92,7 +92,7 @@ internal static partial class MatchmakingTests
                 if (!sawFriendly && frames.Any(f => f[2] == (byte)MessageType.RaycastResult &&
                     PacketCodec.DecodeEcho(f[PacketCodec.HEADER_SIZE..]).Contains("[Friendly]")))
                 {
-                    Require(world.GetPlayers().Where(p => current.TeamOf(p.PlayerId) == MatchTeam.Blue).All(p => p.Health == 100),
+                    Require(world.GetPlayers().Where(p => current.TeamOf(p.PlayerId) == MatchTeam.Blue).All(p => p.Health == 300),
                         "Allies keep full health on friendly contact");
                     sawFriendly = true;
                 }
@@ -251,7 +251,7 @@ internal static partial class MatchmakingTests
                     aim = Vector3.Normalize(target.Position - shooter.Position);
                     Send(sockets[shooter.PlayerId], ActionCodec.EncodeRay(new CameraRay(Vector3.UnitY, aim)));
                     match.Tick();
-                    victimId = world.GetPlayers().FirstOrDefault(p => p.Health < 100).PlayerId;
+                    victimId = world.GetPlayers().FirstOrDefault(p => p.Health < 300).PlayerId;
                     if (victimId != 0)
                     {
                         shooterId = shooter.PlayerId;
@@ -265,7 +265,7 @@ internal static partial class MatchmakingTests
             }
         }
         Require(victimId != 0, "Find an enemy in line of sight for the deadline shot");
-        for (int shot = 0; shot < 2; shot++)
+        for (int shot = 0; shot < 10; shot++)
         {
             Send(sockets[shooterId], ActionCodec.EncodeRay(new CameraRay(Vector3.UnitY, aim)));
             match.Tick();

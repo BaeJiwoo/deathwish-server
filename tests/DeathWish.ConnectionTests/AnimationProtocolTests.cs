@@ -14,6 +14,12 @@ internal static class AnimationProtocolTests
 
     internal static void Run()
     {
+        var highHealth = new GaitWorldSnapshot(new WorldSnapshot(1, 1, new[] { new SnapshotPlayer(1, 0, 0, 0) }),
+            100_000, new[] { new GaitPlayer(1, 0, false, 0, new AimAngles(0, 0), 300, 0, LocomotionMode.Walk, CharacterId.Bob, 300) });
+        byte[] highFrame = GaitSnapshotCodec.EncodeCharacters(highHealth);
+        GaitPlayer highRoundTrip = GaitSnapshotCodec.DecodeCharacters(highFrame[PacketCodec.HEADER_SIZE..]).Players[0];
+        Require(highRoundTrip.Health == 300 && highRoundTrip.MaxHealth == 300, "Character health above 255 survives the wire");
+
         byte[] legacyJoin = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(ROOM_ID));
         Require(legacyJoin.SequenceEqual(new byte[] { 0, 4, 3, 0, 0, 0, 1 }), "Legacy join bytes stay unchanged");
         byte[] animatedJoin = PacketCodec.EncodeJoinRoomRequest(new JoinRoomRequest(ROOM_ID, true));
