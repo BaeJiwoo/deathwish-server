@@ -44,12 +44,16 @@ public static class BarrierCodec
 
     public static byte[] EncodeSubscribe() => new byte[] { 0, 0, (byte)MessageType.SubscribeBarriers };
 
-    public static byte[] EncodeSummon(short yawCentidegrees)
+    public static byte[] EncodeSummon(short yawCentidegrees) => EncodePress(MessageType.SummonBarrier, yawCentidegrees);
+
+    public static byte[] EncodeEquippedSkill(short yawCentidegrees) => EncodePress(MessageType.UseEquippedSkill, yawCentidegrees);
+
+    private static byte[] EncodePress(MessageType type, short yawCentidegrees)
     {
         ValidateYaw(yawCentidegrees);
         var frame = new byte[PacketCodec.HEADER_SIZE + sizeof(short)];
         frame[1] = sizeof(short);
-        frame[2] = (byte)MessageType.SummonBarrier;
+        frame[2] = (byte)type;
         BinaryPrimitives.WriteInt16BigEndian(frame.AsSpan(PacketCodec.HEADER_SIZE), yawCentidegrees);
         return frame;
     }

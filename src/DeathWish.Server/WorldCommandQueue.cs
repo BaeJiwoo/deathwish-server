@@ -12,6 +12,30 @@ internal sealed class WorldCommandQueue
     private readonly int _capacity;
     private readonly TimeProvider _timeProvider;
     private bool _accepting = true;
+    private bool _teamAdmissionLocked;
+
+    /// <summary>The world loop seals its current roster atomically with joins and departures.</summary>
+    internal bool TrySealTeamRoster(IEnumerable<WorldAdmission> roster)
+    {
+        lock (_sync)
+        {
+            if (_commands.Count != 0 || _admissions.Any(a => a.IsDeparted || a.Session.IsDisconnected) ||
+                !_admissions.SetEquals(roster))
+            {
+                return false;
+            }
+            _teamAdmissionLocked = true;
+            return true;
+        }
+    }
+
+    internal void ReopenTeamRoster()
+    {
+        lock (_sync)
+        {
+            _teamAdmissionLocked = false;
+        }
+    }
 
     internal int PendingCount { get { lock (_sync) return _commands.Count; } }
     internal int AdmissionCount { get { lock (_sync) return _admissions.Count; } }
@@ -33,15 +57,18 @@ internal sealed class WorldCommandQueue
     }
 
     internal bool TryEnqueueJoin(IWorldSession session, [NotNullWhen(true)] out WorldAdmission? admission,
-        SnapshotMode mode = SnapshotMode.Positions)
+        SnapshotMode mode = SnapshotMode.Positions, CharacterId? character = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         lock (_sync)
         {
             admission = null;
-            if (!_accepting || session.IsDisconnected || _admissions.Count >= _capacity) return false;
+            if (!_accepting || _teamAdmissionLocked || session.IsDisconnected || _admissions.Count >= _capacity)
+            {
+                return false;
+            }
 
-            admission = new WorldAdmission(session, _timeProvider, mode);
+            admission = new WorldAdmission(session, _timeProvider, mode, character);
             _admissions.Add(admission);
             _commands.Enqueue(new WorldCommand(WorldCommandType.Join, admission));
             return true;

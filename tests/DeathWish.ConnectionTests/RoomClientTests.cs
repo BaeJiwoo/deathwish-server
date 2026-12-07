@@ -135,6 +135,11 @@ static class RoomClientTests
             await listener.CloseAsync();
             await connections.CloseAsync();
             await Task.WhenAll(first.Disconnected, second.Disconnected).WaitAsync(deadline.Token);
+            // Socket EOF can reach the clients before the server event loops enqueue both leaves.
+            while (sessions.Count != 0)
+            {
+                await Task.Delay(1, deadline.Token);
+            }
             clock.Advance(TimeSpan.FromMilliseconds(100));
             await clock.NextDelayAsync();
             if (room.World.PlayerCount != 0 || room.World.Commands.AdmissionCount != 0)

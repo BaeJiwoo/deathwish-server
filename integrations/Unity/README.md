@@ -25,20 +25,22 @@ The matching Unity client revision already contains the scene, controller and DL
 powershell -ExecutionPolicy Bypass -File .\integrations\Unity\Install.ps1 -UnityProject ..\deathwish-client
 ```
 
-The installer builds and copies the .NET Standard 2.1 protocol/Core assemblies, `SyncTestClient.cs`, the Animator playback scripts, locomotion clips, aim pose, HeldRifle prefab with its LOD meshes and PBR material, world shader and their metadata into `Assets/DeathWishMovement`. It installs `Scenes/SyncTestScene.unity` on first setup and preserves existing scene customizations on reinstall. Canvas uses the Unity 6 built-in `com.unity.ugui` 2.0.0 package. Old `ConnectionTest.cs` and `MovementTest.cs` auto-start scripts are backed up as `.cs.disabled` with their metadata.
+The installer builds and copies the .NET Standard 2.1 protocol/Core assemblies, `SyncTestClient.cs`, the Animator playback scripts, locomotion clips, aim pose, HeldRifle prefab with its LOD meshes and PBR material, world shader and their metadata into `Assets/DeathWish`. It installs `Scenes/SyncTestScene.unity` on first setup and preserves existing scene customizations on reinstall. Canvas uses the Unity 6 built-in `com.unity.ugui` 2.0.0 package. Old `ConnectionTest.cs` and `MovementTest.cs` auto-start scripts are backed up as `.cs.disabled` with their metadata.
 
 Keep Active Input Handling set to **Input Manager (Old)** or **Both**. The client uses the existing Mouse X/Y axes, and Canvas navigation uses Horizontal, Vertical, Submit and Cancel. The installer removes the old invalid `com.unity.modules.inputlegacy` reference. Do not import duplicate protocol/Core source or assemblies elsewhere in Assets.
+
+In the client checkout, shared scripts live under `Scripts/Match`, `Scripts/Characters`, `Scripts/Combat`, `Scripts/UI/HUD` and `Scripts/Rendering` within `Assets/DeathWish`. DLLs go in `Plugins`. Locomotion clips and the aim pose use `Animation/Resources`, so their existing Unity resource keys work in the game and the diagnostic scene. Run the installer from the matching server revision when refreshing this layout.
 
 On first installation into a separate Unity project, the diagnostic scene defaults to port `7777`. Enter the port printed by the running server before connecting.
 
 ## Standalone diagnostic scene and controls
 
-Open **Assets/DeathWishMovement/Scenes/SyncTestScene.unity** before entering Play mode. Opening an arbitrary empty scene no longer creates a test screen. The supplied scene already contains a Camera, Canvas, EventSystem and SyncTestController. Canvas text, input fields, buttons, serialized controller references and button events can be edited in the Inspector before Play; there is no runtime or editor scene/UI factory.
+Open **Assets/DeathWish/Scenes/SyncTestScene.unity** before entering Play mode. Opening an arbitrary empty scene no longer creates a test screen. The supplied scene already contains a Camera, Canvas, EventSystem and SyncTestController. Canvas text, input fields, buttons, serialized controller references and button events can be edited in the Inspector before Play; there is no runtime or editor scene/UI factory.
 
 1. For the server example above, enter host `127.0.0.1`, port `17779` and room `2` in Game view. Click **Connect and join**.
 2. Read **My server position (m)**, Player ID, Tick and Players on the Canvas. Before admission, position is `--`.
 3. The Game view shows the local player in blue and remote players in yellow. With animation enabled and the client’s Bob model installed, both use the ShooterPack walk clip. With two rooms configured, room 2 loads the PhysicsLab terrain and room 1 loads Atrium. The client picks the map from the map ID in JoinAck and warns in the status line when its copy differs from the server's (checksum mismatch); rerun Install.ps1 in that case.
-4. Click **Capture input**. Move with WASD, look with the mouse, sprint with Left Shift, crouch with Left Ctrl, dash with Left Alt, and jump with Space while grounded. Press Q to summon a barrier, C to switch between first and third person, V to switch shoulders in third person, and left-click to shoot. Esc or focus loss restores the diagnostic panel.
+4. Click **Capture input**. Move with WASD, look with the mouse, sprint with Left Shift, crouch with Left Ctrl, dash with Left Alt, and jump with Space while grounded. Press C to switch between first and third person, V to switch shoulders in third person, and left-click to shoot. Esc or focus loss restores the diagnostic panel.
 5. Aim at a wall and move forward until Bob brings his rifle in. Clicking in that pose should produce no shot or recoil. Step back and click again. The tracer should start at the visible barrel and the shot should hit the wall. Other clients should see and hear the second shot. Enable **Gizmos** in Scene view to inspect its captured muzzle and impact.
 6. Press Esc and edit **Side**, **Height** or **Back** in meters. Confirm the field with Enter or by moving focus. The settings persist and work with either shoulder. Game view follows the interpolated marker over 100 ms and shortens the camera distance near walls.
 

@@ -9,7 +9,9 @@ internal sealed class MovementMailbox
     internal const int CONNECTION_TIMEOUT_SECONDS = 15;
     private const float CENTIDEGREES_PER_RADIAN = 18_000f / MathF.PI;
     private bool _barriersSubscribed;
+    internal volatile bool IsSkillHudSubscribed;
     private short? _requestedBarrierYaw;
+    private bool _requestsEquippedSkill;
     private long _barrierTimestamp;
 
     private readonly object _sync = new();
@@ -143,7 +145,7 @@ internal sealed class MovementMailbox
         }
     }
 
-    internal void RequestBarrier(short yawCentidegrees)
+    internal void RequestBarrier(short yawCentidegrees, bool useEquippedSkill = false)
     {
         lock (_sync)
         {
@@ -153,15 +155,17 @@ internal sealed class MovementMailbox
                 return;
             }
             _requestedBarrierYaw = yawCentidegrees;
+            _requestsEquippedSkill = useEquippedSkill;
             _barrierTimestamp = now;
         }
     }
 
     /// <summary>The world loop consumes at most one press. Later movement cannot replace its captured yaw.</summary>
-    internal bool TryTakeBarrierRequest(out short yawCentidegrees)
+    internal bool TryTakeBarrierRequest(out short yawCentidegrees, out bool useEquippedSkill)
     {
         lock (_sync)
         {
+            useEquippedSkill = _requestsEquippedSkill;
             yawCentidegrees = _requestedBarrierYaw.GetValueOrDefault();
             bool hasPress = _requestedBarrierYaw.HasValue && IsBarrierRequestFresh(_timeProvider.GetTimestamp());
             _requestedBarrierYaw = null;

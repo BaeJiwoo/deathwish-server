@@ -27,7 +27,7 @@ namespace DeathWish.UnitySceneChecks
 
         public static void Run()
         {
-            EditorSceneManager.OpenScene("Assets/DeathWishMovement/Scenes/SyncTestScene.unity");
+            EditorSceneManager.OpenScene("Assets/DeathWish/Scenes/SyncTestScene.unity");
             SessionState.SetBool(RUNNING, true);
             EditorApplication.EnterPlaymode();
         }
@@ -73,8 +73,8 @@ namespace DeathWish.UnitySceneChecks
             object screen = Field(client, "_damageScreen").GetValue(client);
             var hud = (GameObject)Field(client, "_aimHud").GetValue(client);
             hud.SetActive(true);
-            var mask = hud.transform.Find("DamageVignette").GetComponent<Graphic>();
-            Transform ring = hud.transform.Find("IncomingDamageRing");
+            var mask = hud.transform.Find("CombatFeedback/DamageVignette").GetComponent<Graphic>();
+            Transform ring = hud.transform.Find("CombatFeedback/IncomingDamageRing");
             long tick = 0;
             float Health(byte health, uint life = 0)
             {

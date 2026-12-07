@@ -24,7 +24,7 @@ namespace DeathWish.Client.Editor
         private const string LOCOMOTION_ONLY = "DeathWish.ServerAnimationSceneCheck.LocomotionOnly";
         private const string PORT_ENV = "DW_ANIMATION_TEST_PORT";
         private const string REQUIRE_BOB_ENV = "DW_ANIMATION_REQUIRE_BOB";
-        private const string SCENE_PATH = "Assets/DeathWishMovement/Scenes/SyncTestScene.unity";
+        private const string SCENE_PATH = "Assets/DeathWish/Scenes/SyncTestScene.unity";
         private const string POSITION_GIZMOS_NAME = "Position Gizmos";
         private const long LOCAL_ID = 7;
         private const long REMOTE_ID = 8;
@@ -778,7 +778,7 @@ namespace DeathWish.Client.Editor
         {
             GameObject hud = GetField<GameObject>(client, "_aimHud");
             hud.SetActive(true);
-            Transform marker = hud.transform.Find("HitMarker");
+            Transform marker = hud.transform.Find("CombatFeedback/HitMarker");
             Require(marker != null && !marker.gameObject.activeSelf, "Firing alone must leave the hit marker hidden.");
             object sent = GetField<object>(client, "_sentShots");
             MethodInfo enqueue = sent.GetType().GetMethod("Enqueue");

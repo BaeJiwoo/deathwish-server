@@ -468,3 +468,21 @@ After JoinAck, barrier-capable clients send an empty `SubscribeBarriers` request
 Each record carries owner ID (int64), world-space center X/Y/Z (three float32 values), yaw (int16 centidegrees) and expiry (int64 microseconds on the server simulation clock), in that order, all big-endian. Each owner can have one barrier, up to 1,024 records per room. The maximum payload is 30,722 bytes.
 
 A successful cast places a fixed 3 × 2 × 0.2 m wall centered 1.6 m forward and 1 m above the player's feet. The server checks placement, allows players to pass through, and removes the barrier five simulation seconds later or when the owner leaves. A successful cast starts a five-second cooldown. A repeated press during its lifetime has no effect. Rendered-time shots query the barriers present at the requested render time. A late subscriber receives any remaining lifetime on the original server clock.
+
+## Character selection extension
+
+A character-aware JoinRoomRequest uses six payload bytes. The first four are the existing big-endian room ID. Byte 4 is ScoredCombat (8) and byte 5 is the character ID (Bob = 0, Ember = 1, Jade = 2). The existing four- and five-byte requests retain their layouts and select Bob. An unknown character or invalid combination is malformed. A repeated join with a different choice while admitted returns CharacterLocked (6). Different players can choose the same ID.
+
+CharacterWorldSnapshot (32) uses the locomotion snapshot layout with two additional bytes at the end of every player record, in order: character ID and maximum HP. Current health in this frame is absolute HP. Older combat snapshots report health on their existing 0–100 scale, rounding positive fractions up. A late observer receives the characters of everyone already in the room. The score roster remains separate.
+
+UseEquippedSkill (33) carries the same signed big-endian 16-bit yaw in centidegrees as SummonBarrier. The shipped Unity client has no cast binding or skill subscriptions. The server uses the admission's profile and validates the action and cooldown in the world loop. Shipped character profiles have no equipped skill. Neither this request nor the legacy SummonBarrier request produces an effect for them. Ordinary dash remains available to all three. Character and skill values are loaded at startup from `data/characters/*.yaml` and `data/skills/*.yaml`.
+
+### Owner skill HUD
+
+The shipped client leaves the HUD unsubscribed. A player without an equipped skill receives no skill state updates. After character admission, protocol clients may send SubscribeSkillHud (34) with an empty payload. The server sends SkillHudState (35) only to that subscriber, sampled at the gameplay snapshot cadence when a displayed value changes. Existing join and snapshot layouts are unchanged. The seven payload bytes are character ID, skill ID (barrier 0, dash 1, recover 2), availability (ready 0, cooling down 1, full health 2, crouched 3, eliminated 4), and two unsigned big-endian 16-bit counts for remaining and total cooldown in tenths of a second. Both counts are zero outside cooldown. The server rounds positive times up. The dash timer includes ordinary dash use and the barrier timer covers the lifetime of an active wall.
+
+## 3v3 team match
+
+A character-bearing scored join with room ID 2147483647 selects the dedicated Atrium team room. Ordinary auto-join and practice retain their existing capacity. A successful join response and JoinAck precede the first team state. An unavailable seat returns RoomFull.
+
+TeamMatchState (36) is an 82-byte payload in network byte order. In sequence it contains match ID, current simulation time and phase deadline (three int64 values, both times in microseconds), phase and winner (one byte each), blue and red kills (two int32 values), then six int64 player IDs. The first three slots belong to Blue and the last three to Red. Zero is an empty slot. Phase values are Waiting 0, Countdown 1, Playing 2 and Finished 3. Winner values are None 0, Blue 1 and Red 2. None in a finished game means a draw. Match IDs are unique within a server run. Team state is ordered, and character position snapshots continue to use their existing replaceable slot.

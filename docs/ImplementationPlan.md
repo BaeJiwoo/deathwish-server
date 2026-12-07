@@ -8,11 +8,26 @@ Follow the review workflow in [AGENTS.md](../AGENTS.md). Each checkbox represent
 
 Stages 1 through 5 deliver connection, world admission, an admission response, and departure cleanup. Later stages add movement, snapshots, and quantization. The initial rates of 30 Hz and 10 Hz are configurable starting values.
 
-Current player synchronization work is tracked in [GitHub issue #1](https://github.com/BaeJiwoo/deathwish-server/issues/1): admission completion (Stage 5), authoritative movement input (Stage 6), and full world snapshots (Stage 7) are implemented on playerSync. Unity integration assets are provided under integrations/Unity; deployment and live validation in the separate client project remain follow-up work. Issue task checks describe implemented functionality; stage review acceptance remains governed by this plan. Physics and animation extensions remain in DevelopmentRoadmap.md.
+The original player synchronization work is tracked in [GitHub issue #1](https://github.com/BaeJiwoo/deathwish-server/issues/1): admission completion (Stage 5), authoritative movement input (Stage 6), and full world snapshots (Stage 7) were integrated from playerSync into main. Unity integration assets are provided under integrations/Unity; the later feature sections and dated logs describe subsequent client integration. Issue task checks describe implemented functionality; stage review acceptance remains governed by this plan. Physics and animation extensions remain in DevelopmentRoadmap.md.
 
 ## Current checkpoint — room map loading
 
 On 2026-12-05 the user identified the room map loader as the work to resume. At startup the server reads the room configuration, selects each room’s map and parses its geometry and spawns. The first admission creates the Bepu simulation. Unity uses the map ID and CRC-32 in JoinAck to select and check its local geometry. Review the [map resource and YAML checkpoint](#map-resources-and-room-layout).
+
+## Numbered plan status as of 2026-12-04
+
+| Stage | Current implementation | Recorded review state |
+| --- | --- | --- |
+| 1, 3, 4, 5 | Startup, fixed ticks, world admission and admission responses are implemented | Accepted checkboxes and supporting notes exist |
+| 2 | Session lifecycle, registry and room membership are implemented | Original review checkbox remains open |
+| 6 | Authoritative movement, input ordering and expiry are implemented | Review acceptance is not recorded |
+| 7 | Full room snapshots, membership replacement and bounded coalescing are implemented | Separate review remains pending |
+| 8 | Position fields still use float32; no position quantization is implemented | Next new numbered implementation after the pending movement/snapshot reviews |
+| 9 | Load-test and deployment tooling exists in later feature checkpoints | Complete platform/load acceptance remains open |
+
+- The `--player-sync` test entry covers Stage 6 movement and Stage 7 snapshots, including live two-client TCP integration.
+- Fresh Windows verification: Release build completed with zero warnings/errors; `--player-sync` and the complete ConnectionTests executable both exited 0 without skips. A stale server lifecycle fixture was pinned to Flat after Atrium cover correctly intercepted its player ray. Live TCP movement, same-tick snapshots, falling, departure, shutdown, loop failure and port reuse passed. Unity Play mode and position quantization were not exercised.
+- The [December 4 development record](devlog/2026-12-04.md) lists the checks run for these numbered stages.
 
 ## Main integration checkpoint — 2026-11-16
 
@@ -307,7 +322,6 @@ Registered maps live in `maps/<Name>/<Name>.json` (PhysicsLab = 1, Atrium = 2 in
 - Implemented and verified. On December 5 the user requested integration into main. Release build completed with zero warnings/errors; `--server-config` passed legacy/YAML configuration, deterministic random pools and repeated EmbeddedChannel admission checks with matching map IDs/checksums. Published output passed YAML discovery, CLI/environment overrides, graceful shutdown, port reuse and invalid-startup checks.
 - On December 3 the full regression run timed out in the TCP shutdown test. On December 4 the full suite passed. On December 5 live TCP verified the map ID and CRC-32 across both rooms and a repeat admission. A Windows Unity test player exercised Atrium, PhysicsLab, an external PhysicsLab replacement, and the checksum mismatch warning. See [the map-loading review](devlog/2026-12-05.md).
 - Current map data correction: the server already consumes spawn positions from the JSON. Jump-pad metadata remains unused.
-
 ## Character movement
 
 Implemented for review. The world handles directional dashes, crouching with stand-up clearance, and sprinting. Unity requests locomotion snapshots for both the local player and other players in the room. The [movement rules](GameplaySystems.md) and [wire format](Protocol.md#locomotion) describe this stage.
@@ -336,8 +350,51 @@ At an Atrium wall, Bob must bring the rifle in before the barrel clips through t
 
 For each confirmed impact, review the small white-gold flash from the side as well as from the shooter's camera. It starts at full brightness and disappears within 70 ms. Wall and floor hits should face outward from their respective surfaces. Misses and rejected shots should have no impact effect. Keep the shooter's confirmed coordinates, HUD hit markers and existing tracer timing.
 
+## Character selection
+
+Implemented for review. The main menu offers Bob, Ember and Jade before connecting. A scored admission with a character ID locks that choice on the server. New observers receive the full character roster on each gameplay snapshot. A respawn restores the selected profile; a new admission can choose again.
+
+Server gameplay values live in `data/characters` and `data/skills`. The shipped profiles have empty skill slots. Skill definitions remain available to isolated mechanics tests. The Unity appearance catalog maps the same IDs to model, tint and menu labels. The first three entries share the Bob rig and collision dimensions. Run `dotnet run --project tests/DeathWish.ConnectionTests -c Release -- --characters` to exercise mixed-client admission, abilities, death, respawn and re-entry.
+
 ## First-person and third-person cameras
 
 Implemented for review. C switches between a stable eye-level first-person camera and the third-person shoulder camera. The game options offer both choices and persist the selected view. V changes shoulders in third person. First person uses Bob's existing arms and world rifle, with the local head and neck hidden after animation sampling. The captured shot still uses the displayed camera and the real muzzle from that same pose.
 
 Review standing and crouched views, zoom, repeated switches, options Apply and Back, respawn, and both shoulder positions. Check wall obstruction and recovery in both perspectives and confirm that other clients see the complete character. See the [integration controls](../integrations/Unity/README.md).
+
+### Equipped skill HUD
+
+The authored Q slot and its display logic are retained for future use. Live clients do not subscribe or show this slot. The character suite exercises rejected casts, shared dash cooldown, death, and respawn.
+
+
+## 3대3 PvP 팀 데스매치 구현 계획 (2026-12-08)
+
+서버·클라이언트·맵 작업 브랜치는 `feat/three-v-three-match`다. 기존 캐릭터 선택에서 팀전에 입장해 실제 서버와 다섯 분 경기를 끝까지 진행할 수 있다. 단계별 구현과 검증 결과는 아래에 기록했다.
+
+### 첫 테스트 규칙 제안
+
+- 블루 3명, 레드 3명. 기존 메뉴에서 모드와 캐릭터를 선택한 뒤 서버가 팀을 배정한다. 캐릭터 중복을 허용하고 경기 중 팀과 캐릭터를 고정한다. 공통 이동·사격 및 캐릭터별 체력·이동 속도를 사용하며 장착 스킬은 비워 둔다.
+- 여섯 명의 월드 입장이 완료되면 3초 카운트다운 후 시작한다. 대기 중에는 전투 입력을 차단한다. 카운트다운 중 이탈하면 대기로 되돌리고 예약만 된 좌석은 시작 인원에서 제외한다.
+- 카운트다운이 끝나면 서버 기준으로 5분간 플레이한다. 상대 처치 1회당 팀 1점을 누적하며 점수에 따른 조기 종료는 없다. 서버는 마지막 플레이 틱까지 확정한 처치를 집계해 결과를 한 번만 확정한다. 팀 총처치 수가 더 많은 팀이 승리하고 동률이면 무승부다. 아군은 사선을 막고 아군 사격은 피해·어시스트·명중 보상을 발생시키지 않는다.
+- 기존의 사망 후 5초 리스폰과 리스폰 후 3초 보호 규칙을 사용한다. 진행 중 빈자리에 새 플레이어를 투입하지 않고 남은 인원끼리 계속한다. 한 팀 전원이 이탈하면 기권패, 양 팀이 모두 비면 방을 정리한다. 개인 재접속 복구는 후속 범위다.
+
+### 구현 순서와 통과 기준
+
+| 단계 | 변경할 부분 | 통과 기준 |
+| --- | --- | --- |
+| 1. 모드별 방 입장 | RoomManager와 방 설정에 팀전 모드 및 정원 6명을 추가한다. TCP 연결 시점의 기존 일반전 예약과 팀전 입장 요청을 구분한다. 팀전 요청에서 좌석을 원자적으로 확보하고 서버 월드가 확정한 소속을 클라이언트에 돌려준다. | 동시 7명 중 한 방에는 정확히 6명, 팀별 3명만 배정된다. 중복 요청·타임아웃·이탈로 유령 좌석이 생기지 않고 일반 방과 9봇 연습전도 통과한다. |
+| 2. 경기 상태와 동기화 | GameWorld의 고정 틱에서 대기, 카운트다운, 진행, 종료를 관리한다. 팀전 전용 입장·경기 상태 메시지에 경기 ID, 팀 명단, 단계, 팀 점수, 서버 기준 종료 시각, 결과를 담는다. 기존 이동·캐릭터 스냅숏은 재사용한다. | 5명으로 시작하지 않고 6번째 입장 후 한 번만 시작한다. 이탈 시 카운트다운이 취소되고 여섯 클라이언트가 동일한 경기 상태를 복원한다. |
+| 3. 팀 스폰 | 첫 팀전 맵은 Atrium으로 고정한다. Atrium 스폰 16개에 팀별 8개씩 배정한다. 기존 마커에 팀과 방향을 지정하고 로더와 내보내기 경로에서 보존한다. 팀마다 적어도 3개의 유효한 시작점을 검증한다. 리스폰은 아군 영역에서 점유·충돌을 피하고 적 시야와 거리를 평가한다. 안전한 자리가 모두 점유된 경우 다음 틱에 재시도한다. | 6명이 겹치지 않고 각 팀 방향을 보고 시작한다. 반복 사망·동시 리스폰에도 적 기지나 원점에 잘못 생성되지 않는다. 일반전의 중립 스폰도 동작한다. |
+| 4. 전투·점수·종료 | 기존 서버 명중·피해 경로에 팀 판정을 적용한다. 살아 있던 적이 사망으로 바뀐 시점에서 개인 K/D/A와 팀 점수를 갱신한다. 종료 후 전투·리스폰·점수를 고정하고 퇴장 후 방을 재사용할 때 경기 데이터를 초기화한다. | 아군 피격 및 아군 뒤 적, 적 처치·어시스트, 같은 틱의 복수 사격, 20처치 도달 후 경기 지속, 5분 종료 시 처치 수 우위·동률, 종료 직전 처치 반영과 종료 후 점수 고정, 기권, 연속 두 경기를 검증한다. |
+| 5. Unity 화면 | 기존 MatchMenuCanvas에 모드 선택·대기 인원·결과 패널을, CombatHUD에 양 팀 점수와 남은 시간을 미리 배치한다. 캐릭터 고유 색은 유지하고 이름표와 아군/적군 표식으로 팀을 구분한다. 서버가 보낸 팀과 결과를 표시한다. | 동일 캐릭터를 고른 팀원과 상대를 구분할 수 있다. 대기부터 결과·메뉴 복귀까지 진행되고 Q 슬롯은 숨김 상태다. |
+| 6. 통합 플레이테스트 | 실제 서버에 MockClient 6개를 연결해 전체 경기 흐름을 자동화한다. Unity 2개와 MockClient 4개로 양 팀의 화면, 입력, 피격, 리스폰, 결과를 비교한다. | 양 팀 화면과 서버의 팀 명단·점수·결과가 일치하고 두 번째 경기 점수는 0:0이다. 기존 매치메이킹·캐릭터·9봇 연습전 회귀 테스트도 통과한다. |
+
+### 단계별 검증 기록
+
+| 단계 | 구현 및 관찰 결과 |
+| --- | --- |
+| 1~2 | 동시 입장 요청 7건에서 6건만 성공했다. 한 명이 카운트다운 중 나가면 대기 상태로 돌아갔고 빈자리를 채우자 같은 경기에서 3초 카운트다운이 다시 시작됐다. |
+| 3~4 | Atrium에서 여섯 명이 자기 팀의 서로 다른 마커에 생성됐다. 아군 명중 시 체력 유지, 적 처치와 팀 스폰 부활, 무승부, 기권 및 다음 경기 초기화를 검증했다. 별도 0대0 경기에서 마지막 서버 틱에 적을 처치하자 여섯 세션 모두 1대0 블루 승리를 받았다. |
+| 5~6 | Windows Unity 플레이어 두 개와 MockClient 네 개로 캐릭터 선택, 양 팀 HUD, 5분 전투, 결과 표시, 메인 메뉴 복귀를 검증했다. MockClient 여섯 개로 치른 두 경기에서는 20처치를 넘긴 후에도 5분 종료 시점까지 진행됐다. |
+
+자세한 실행 방법은 [테스트 문서](Testing.md), 실측 결과는 [12월 8일 개발 기록](devlog/2026-12-08.md)에 있다. 서버 인스턴스 하나가 동시에 제공하는 팀전 방은 한 개다.

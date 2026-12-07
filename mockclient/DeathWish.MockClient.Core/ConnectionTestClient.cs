@@ -25,6 +25,13 @@ public sealed class ConnectionTestClient : IDisposable
     private int? _acceptedRoom;
     private JoinRoomRequest? _requestedJoin;
     private SnapshotMode _snapshotMode;
+    private bool _receivesCharacters;
+    private TeamMatchState? _latestTeamMatch;
+    public TeamMatchState? LatestTeamMatch
+    {
+        get { lock (_sync) { return _latestTeamMatch; } }
+    }
+
     private CombatScore _latestCombatScore;
 
     /// <summary>Returns the server's totals for this admission, or zero before admission and after disconnect.</summary>
@@ -35,6 +42,18 @@ public sealed class ConnectionTestClient : IDisposable
 
     private bool _isSendingInput;
     private bool _acceptsBarrierRoster;
+    private bool _acceptsSkillHud;
+    private SkillHudState? _latestSkillHud;
+
+    /// <summary>Latest immutable owner-only HUD update, safe to read from the Unity main thread.</summary>
+    public SkillHudState? LatestSkillHud
+    {
+        get { lock (_sync) { return _latestSkillHud; } }
+    }
+
+    public Task SubscribeSkillHudAsync(CancellationToken cancellationToken) =>
+        SendInputAsync(SkillHudState.Subscribe(), cancellationToken, subscribeSkillHud: true);
+
     private IReadOnlyList<BarrierState> _latestBarriers = Array.Empty<BarrierState>();
 
     /// <summary>Returns the immutable latest room barrier roster. Safe to read from the Unity main thread.</summary>
@@ -46,6 +65,10 @@ public sealed class ConnectionTestClient : IDisposable
     /// <summary>Subscribes after admission to the initial barrier roster and subsequent replacements.</summary>
     public Task SubscribeBarriersAsync(CancellationToken cancellationToken) =>
         SendInputAsync(BarrierCodec.EncodeSubscribe(), cancellationToken, subscribeBarriers: true);
+
+    /// <summary>Requests the ability bound to the admitted character. Await earlier sends first.</summary>
+    public Task SendEquippedSkillAsync(short yawCentidegrees, CancellationToken cancellationToken) =>
+        SendInputAsync(BarrierCodec.EncodeEquippedSkill(yawCentidegrees), cancellationToken);
 
     /// <summary>Sends one press with its horizontal view yaw. Await the subscription and earlier sends first.</summary>
     public Task SendSummonBarrierAsync(short yawCentidegrees, CancellationToken cancellationToken) =>
@@ -245,6 +268,10 @@ public sealed class ConnectionTestClient : IDisposable
     public Task<JoinRoomResponse> JoinScoredCombatRoomAsync(int roomId, CancellationToken cancellationToken) =>
         JoinAsync(new JoinRoomRequest(roomId, SnapshotMode.ScoredCombat), cancellationToken);
 
+    /// <summary>Requests scored combat with a fixed character and authoritative appearance snapshots.</summary>
+    public Task<JoinRoomResponse> JoinCharacterRoomAsync(int roomId, CharacterId character, CancellationToken cancellationToken) =>
+        JoinAsync(new JoinRoomRequest(roomId, character), cancellationToken);
+
     private Task<JoinRoomResponse> JoinAsync(JoinRoomRequest request, CancellationToken cancellationToken)
     {
         byte[] payload = PacketCodec.EncodeJoinRoomRequest(request);
@@ -269,7 +296,7 @@ public sealed class ConnectionTestClient : IDisposable
     public Task SendRayAsync(CameraRay ray, CancellationToken cancellationToken) =>
         SendInputAsync(ActionCodec.EncodeRay(ray), cancellationToken);
 
-    private async Task SendInputAsync(byte[] frame, CancellationToken cancellationToken, bool subscribeBarriers = false)
+    private async Task SendInputAsync(byte[] frame, CancellationToken cancellationToken, bool subscribeBarriers = false, bool subscribeSkillHud = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_sync)
@@ -289,6 +316,7 @@ public sealed class ConnectionTestClient : IDisposable
             _isSendingInput = true;
             // A roster may arrive before the asynchronous write continuation resumes.
             _acceptsBarrierRoster |= subscribeBarriers;
+            _acceptsSkillHud |= subscribeSkillHud;
         }
 
         using (cancellationToken.Register(() => Close(new OperationCanceledException(cancellationToken))))
@@ -389,6 +417,24 @@ public sealed class ConnectionTestClient : IDisposable
                             _latestBarriers = BarrierCodec.DecodeRoster(payload);
                             return;
                         }
+                        if (type == MessageType.SkillHudState)
+                        {
+                            if (!_acceptsSkillHud || _admission.Task.Status != TaskStatus.RanToCompletion)
+                            {
+                                throw new InvalidDataException("Unexpected skill HUD before subscription.");
+                            }
+                            _latestSkillHud = SkillHudState.Decode(payload);
+                            return;
+                        }
+                        if (type == MessageType.TeamMatchState)
+                        {
+                            if (_admission.Task.Status != TaskStatus.RanToCompletion || _admission.Task.Result.RoomId != JoinRoomRequest.TEAM_ROOM_ID)
+                            {
+                                throw new InvalidDataException("Unexpected team match state.");
+                            }
+                            _latestTeamMatch = TeamMatchState.Decode(payload);
+                            return;
+                        }
                         if (type == MessageType.CombatScore)
                         {
                             if (_snapshotMode != SnapshotMode.ScoredCombat || _admission.Task.Status != TaskStatus.RanToCompletion)
@@ -438,7 +484,7 @@ public sealed class ConnectionTestClient : IDisposable
                         }
                         if (type == MessageType.WorldSnapshot || type == MessageType.AnimatedWorldSnapshot ||
                             type == MessageType.GaitWorldSnapshot || type == MessageType.AimedGaitWorldSnapshot ||
-                            type == MessageType.CombatWorldSnapshot || type == MessageType.LocomotionWorldSnapshot)
+                            type == MessageType.CombatWorldSnapshot || type == MessageType.LocomotionWorldSnapshot || type == MessageType.CharacterWorldSnapshot)
                         {
                             ReceiveSnapshot(type, payload);
                             return;
@@ -473,6 +519,7 @@ public sealed class ConnectionTestClient : IDisposable
                                 {
                                     _acceptedRoom = response.RoomId;
                                     _snapshotMode = join.Mode;
+                                    _receivesCharacters = join.Character.HasValue;
                                 }
                             }
                         }
@@ -493,6 +540,7 @@ public sealed class ConnectionTestClient : IDisposable
     {
         MessageType expected = _snapshotMode switch
         {
+            SnapshotMode.ScoredCombat when _receivesCharacters => MessageType.CharacterWorldSnapshot,
             SnapshotMode.Locomotion or SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat => MessageType.LocomotionWorldSnapshot,
             SnapshotMode.Combat => MessageType.CombatWorldSnapshot,
             SnapshotMode.Gait => MessageType.GaitWorldSnapshot,
@@ -508,6 +556,7 @@ public sealed class ConnectionTestClient : IDisposable
         AnimatedWorldSnapshot? animation = type == MessageType.AnimatedWorldSnapshot ? AnimatedSnapshotCodec.Decode(payload) : null;
         GaitWorldSnapshot? gait = type switch
         {
+            MessageType.CharacterWorldSnapshot => GaitSnapshotCodec.DecodeCharacters(payload),
             MessageType.LocomotionWorldSnapshot => GaitSnapshotCodec.DecodeLocomotion(payload),
             MessageType.CombatWorldSnapshot => GaitSnapshotCodec.DecodeCombat(payload),
             MessageType.GaitWorldSnapshot => GaitSnapshotCodec.Decode(payload),
@@ -552,7 +601,9 @@ public sealed class ConnectionTestClient : IDisposable
         {
             if (_closed) return;
             _closed = true;
+            _latestTeamMatch = null;
             _latestCombatScore = default;
+            _latestSkillHud = null;
             _latestBarriers = Array.Empty<BarrierState>();
             _disconnectError = error;
             _shots.Clear();

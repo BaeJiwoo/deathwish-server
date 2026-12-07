@@ -3,46 +3,23 @@ using UnityEngine.UI;
 
 namespace DeathWish.Client
 {
-    internal sealed class CrosshairHitFeedback
+    internal sealed class CrosshairHitFeedback : MonoBehaviour
     {
         private const float MARKER_SECONDS = 0.18f;
         private const float HOLD_SECONDS = 0.07f;
         private const int SAMPLE_RATE_HZ = 44100;
         private static readonly Color HeadColor = new Color32(255, 61, 64, 255);
-        private readonly CanvasGroup _marker;
-        private readonly Image[] _strokes = new Image[4];
-        private readonly AudioSource _audio;
-        private readonly AudioClip _bodyTick;
-        private readonly AudioClip _headTick;
+        [SerializeField] private CanvasGroup _marker = null;
+        [SerializeField] private Image[] _strokes = null;
+        [SerializeField] private AudioSource _audio = null;
+        private AudioClip _bodyTick;
+        private AudioClip _headTick;
         private float _shownAt;
 
-        public CrosshairHitFeedback(Transform hud)
+        private void Awake()
         {
-            var root = new GameObject("HitMarker", typeof(RectTransform), typeof(CanvasGroup), typeof(AudioSource));
-            root.transform.SetParent(hud, false);
-            _marker = root.GetComponent<CanvasGroup>();
-            _marker.blocksRaycasts = false;
-            _marker.interactable = false;
-            _audio = root.GetComponent<AudioSource>();
-            _audio.playOnAwake = false;
-            _audio.spatialBlend = 0f;
-            _audio.volume = 0.45f;
             _bodyTick = MakeTick("Body hit", 0.05f, 1250f, 850f);
             _headTick = MakeTick("Head hit", 0.075f, 1850f, 2800f);
-
-            for (int i = 0; i < _strokes.Length; i++)
-            {
-                var stroke = new GameObject("Stroke", typeof(RectTransform), typeof(Image), typeof(Shadow));
-                var rect = (RectTransform)stroke.transform;
-                rect.SetParent(root.transform, false);
-                rect.localRotation = Quaternion.Euler(0f, 0f, 45f + 90f * i);
-                rect.anchoredPosition = (Vector2)rect.right * 11f;
-                rect.sizeDelta = new Vector2(9f, 2.5f);
-                _strokes[i] = stroke.GetComponent<Image>();
-                _strokes[i].raycastTarget = false;
-                stroke.GetComponent<Shadow>().effectDistance = new Vector2(1f, -1f);
-            }
-            root.SetActive(false);
         }
 
         private static AudioClip MakeTick(string name, float seconds, float startHz, float endHz)
@@ -82,7 +59,7 @@ namespace DeathWish.Client
             }
         }
 
-        public void Update(float now)
+        public void Render(float now)
         {
             if (!_marker.gameObject.activeSelf)
             {
@@ -104,12 +81,8 @@ namespace DeathWish.Client
             }
         }
 
-        public void Dispose()
+        private void OnDestroy()
         {
-            if (_marker != null)
-            {
-                Object.Destroy(_marker.gameObject);
-            }
             Object.Destroy(_bodyTick);
             Object.Destroy(_headTick);
         }

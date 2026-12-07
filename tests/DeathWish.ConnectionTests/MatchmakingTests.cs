@@ -4,7 +4,7 @@ using DeathWish.Server;
 using DotNetty.Buffers;
 using DotNetty.Transport.Channels.Embedded;
 
-internal static class MatchmakingTests
+internal static partial class MatchmakingTests
 {
     private const int ROOM_SIZE = 10;
     private const int AUTO = JoinRoomRequest.AUTO_ROOM_ID;
@@ -17,6 +17,7 @@ internal static class MatchmakingTests
         VerifyReservationTimeout();
         VerifyConcurrentConnections();
         VerifyPracticeCapacity();
+        VerifyCharacterSelection();
         Console.WriteLine("PASS automatic matchmaking: connection order, 10-seat cap, retry, timeout, concurrent accepts, practice bots and ordered admission");
     }
 
@@ -167,9 +168,9 @@ internal static class MatchmakingTests
         public ManualTimeProvider Clock { get; } = new();
         public RoomManager Rooms { get; }
 
-        public Match(int roomCount)
+        public Match(int roomCount, CharacterCatalog? characters = null, bool enableTeamMatch = false)
         {
-            Rooms = new RoomManager(_sessions, roomCount, 64, 64, Clock, roomMaps: Enumerable.Repeat(GameMaps.FLAT, roomCount).ToArray());
+            Rooms = new RoomManager(_sessions, roomCount, 64, 64, Clock, roomMaps: Enumerable.Repeat(GameMaps.FLAT, roomCount).ToArray(), characters: characters, enableTeamMatch: enableTeamMatch);
         }
 
         public EmbeddedChannel Connect()

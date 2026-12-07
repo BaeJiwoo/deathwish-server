@@ -42,7 +42,8 @@ public enum RoomJoinResult : byte
     RoomNotFound = 2,
     AlreadyInAnotherRoom = 3,
     WorldUnavailable = 4,
-    RoomFull = 5
+    RoomFull = 5,
+    CharacterLocked = 6
 }
 
 public enum SnapshotMode : byte
@@ -61,9 +62,12 @@ public enum SnapshotMode : byte
 public readonly struct JoinRoomRequest
 {
     public const int AUTO_ROOM_ID = 0;
+    public const int TEAM_ROOM_ID = int.MaxValue;
+    public const int TEAM_SIZE = 3;
 
     public int RoomId { get; }
     public SnapshotMode Mode { get; }
+    public CharacterId? Character { get; }
     public bool ReceivesAnimation => Mode == SnapshotMode.BonePoses;
 
     public JoinRoomRequest(int roomId) : this(roomId, false)
@@ -74,12 +78,19 @@ public readonly struct JoinRoomRequest
     {
         RoomId = roomId;
         Mode = receivesAnimation ? SnapshotMode.BonePoses : SnapshotMode.Positions;
+        Character = null;
     }
 
     public JoinRoomRequest(int roomId, SnapshotMode mode)
     {
         RoomId = roomId;
         Mode = mode;
+        Character = null;
+    }
+
+    public JoinRoomRequest(int roomId, CharacterId character) : this(roomId, SnapshotMode.ScoredCombat)
+    {
+        Character = character;
     }
 }
 

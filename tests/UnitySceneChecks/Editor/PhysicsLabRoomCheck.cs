@@ -25,7 +25,7 @@ public static class PhysicsLabRoomCheck
 
     public static void Run()
     {
-        EditorSceneManager.OpenScene("Assets/DeathWishMovement/Scenes/SyncTestScene.unity");
+        EditorSceneManager.OpenScene("Assets/DeathWish/Scenes/SyncTestScene.unity");
         SessionState.SetBool(RUNNING, true);
         EditorApplication.EnterPlaymode();
     }
@@ -99,7 +99,7 @@ public static class PhysicsLabRoomCheck
                     if (!peerScene.IsValid())
                     {
                         peerScene = EditorSceneManager.LoadSceneInPlayMode(
-                        "Assets/DeathWishMovement/Scenes/SyncTestScene.unity",
+                        "Assets/DeathWish/Scenes/SyncTestScene.unity",
                         new UnityEngine.SceneManagement.LoadSceneParameters(UnityEngine.SceneManagement.LoadSceneMode.Additive));
                         return;
                     }

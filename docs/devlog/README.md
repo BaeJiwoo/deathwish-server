@@ -18,7 +18,8 @@
 | 날짜 | 주요 작업 |
 | --- | --- |
 | [2026-12-05](2026-12-05.md) | 방별 맵 로드 재개 · 실제 TCP 입장과 Unity 테스트 플레이어의 지형·체크섬 경고 확인 |
-| [2026-12-03](2026-12-03.md) | YAML 부팅 설정과 랜덤 맵 선택 검증 |
+| [2026-12-04](2026-12-04.md) | 원래 단계별 계획의 재개 지점 정리 · 이동·스냅숏 실제 TCP 검증 · 전체 회귀 통과 |
+| [2026-12-03](2026-12-03.md) | Unity 설치기의 클라이언트 폴더 이전과 재설치 검증 · YAML 부팅 설정과 랜덤 맵 선택 검증 |
 | [2026-12-02](2026-12-02.md) | Atrium 9봇전과 K/D/A, 10인 자동 매칭, 히트스캔 연출과 1·3인칭 전환 |
 | [2026-11-26](2026-11-26.md) | 서버 권위 걷기 포즈와 혼합 TCP·Unity 검증 |
 | [2026-11-22](2026-11-22.md) | 플레이어 키 높이 점프와 3인칭 카메라 Raycast |
@@ -67,3 +68,6 @@
 
 | [2026-11-28](2026-11-28.md) | Local scenario bots, server metrics, EC2 automation and README |
 | [2026-11-29](2026-11-29.md) | Developer feature guides, validated PhysicsLab export, head/body hits, damage and respawn, moving-hitscan lag compensation, Atrium deathmatch map and Collision-collection export |
+
+| [2026-12-07](2026-12-07.md) | Server connection settings, client asset directory rename and character selection |
+| [2026-12-08](2026-12-08.md) | 기본 캐릭터 스킬 슬롯 비우기 |

@@ -1365,21 +1365,21 @@
     {"name": "JumpPad_SW_Up", "position": [-13.5, 0.0, -8.5], "target": [-13.5, 3.0, -21.0], "apexHeight": 6.0, "radius": 1.0}
   ],
   "spawns": [
-    {"name": "Spawn_01_NW_Ledge", "position": [-22.0, 1.2, 22.0], "forward": [1.0, 0.0, 0.0], "team": 0},
-    {"name": "Spawn_02_NW_Alley", "position": [-8.5, 0.0, 19.5], "forward": [0.633238, 0.0, -0.773957], "team": 0},
-    {"name": "Spawn_03_NW_Stub", "position": [-22.0, 0.0, 9.5], "forward": [0.132164, 0.0, -0.991228], "team": 0},
-    {"name": "Spawn_04_NW_Pillar", "position": [-12.0, 0.0, 12.5], "forward": [0.997459, 0.0, 0.071247], "team": 0},
-    {"name": "Spawn_05_NE_Corner", "position": [21.5, 3.0, 21.5], "forward": [-0.997785, 0.0, -0.066519], "team": 0},
-    {"name": "Spawn_06_NE_Block", "position": [14.5, 0.0, 5.0], "forward": [0.747409, 0.0, -0.664364], "team": 0},
-    {"name": "Spawn_07_NE_Under", "position": [7.5, 0.0, 15.5], "forward": [-0.995893, 0.0, -0.090536], "team": 0},
-    {"name": "Spawn_08_NE_Pinwheel", "position": [7.5, 0.0, 4.0], "forward": [-0.062378, 0.0, -0.998053], "team": 0},
-    {"name": "Spawn_09_SE_Ledge", "position": [22.0, 1.2, -22.0], "forward": [-1.0, 0.0, 0.0], "team": 0},
-    {"name": "Spawn_10_SE_Alley", "position": [8.5, 0.0, -19.5], "forward": [-0.633238, 0.0, 0.773957], "team": 0},
-    {"name": "Spawn_11_SE_Stub", "position": [22.0, 0.0, -9.5], "forward": [-0.132164, 0.0, 0.991228], "team": 0},
-    {"name": "Spawn_12_SE_Pillar", "position": [12.0, 0.0, -12.5], "forward": [-0.997459, 0.0, -0.071247], "team": 0},
-    {"name": "Spawn_13_SW_Corner", "position": [-21.5, 3.0, -21.5], "forward": [0.997785, 0.0, 0.066519], "team": 0},
-    {"name": "Spawn_14_SW_Block", "position": [-14.5, 0.0, -5.0], "forward": [-0.747409, 0.0, 0.664364], "team": 0},
-    {"name": "Spawn_15_SW_Under", "position": [-7.5, 0.0, -15.5], "forward": [0.995893, 0.0, 0.090536], "team": 0},
-    {"name": "Spawn_16_SW_Pinwheel", "position": [-7.5, 0.0, -4.0], "forward": [0.062378, 0.0, 0.998053], "team": 0}
+    {"name": "Spawn_01_NW_Ledge", "position": [-22.0, 1.2, 22.0], "forward": [1.0, 0.0, 0.0], "team": 1},
+    {"name": "Spawn_02_NW_Alley", "position": [-8.5, 0.0, 19.5], "forward": [0.633238, 0.0, -0.773957], "team": 1},
+    {"name": "Spawn_03_NW_Stub", "position": [-22.0, 0.0, 9.5], "forward": [0.132164, 0.0, -0.991228], "team": 1},
+    {"name": "Spawn_04_NW_Pillar", "position": [-12.0, 0.0, 12.5], "forward": [0.997459, 0.0, 0.071247], "team": 1},
+    {"name": "Spawn_05_NE_Corner", "position": [21.5, 3.0, 21.5], "forward": [-0.997785, 0.0, -0.066519], "team": 1},
+    {"name": "Spawn_06_NE_Block", "position": [14.5, 0.0, 5.0], "forward": [0.747409, 0.0, -0.664364], "team": 1},
+    {"name": "Spawn_07_NE_Under", "position": [7.5, 0.0, 15.5], "forward": [-0.995893, 0.0, -0.090536], "team": 1},
+    {"name": "Spawn_08_NE_Pinwheel", "position": [7.5, 0.0, 4.0], "forward": [-0.062378, 0.0, -0.998053], "team": 1},
+    {"name": "Spawn_09_SE_Ledge", "position": [22.0, 1.2, -22.0], "forward": [-1.0, 0.0, 0.0], "team": 2},
+    {"name": "Spawn_10_SE_Alley", "position": [8.5, 0.0, -19.5], "forward": [-0.633238, 0.0, 0.773957], "team": 2},
+    {"name": "Spawn_11_SE_Stub", "position": [22.0, 0.0, -9.5], "forward": [-0.132164, 0.0, 0.991228], "team": 2},
+    {"name": "Spawn_12_SE_Pillar", "position": [12.0, 0.0, -12.5], "forward": [-0.997459, 0.0, -0.071247], "team": 2},
+    {"name": "Spawn_13_SW_Corner", "position": [-21.5, 3.0, -21.5], "forward": [0.997785, 0.0, 0.066519], "team": 2},
+    {"name": "Spawn_14_SW_Block", "position": [-14.5, 0.0, -5.0], "forward": [-0.747409, 0.0, 0.664364], "team": 2},
+    {"name": "Spawn_15_SW_Under", "position": [-7.5, 0.0, -15.5], "forward": [0.995893, 0.0, 0.090536], "team": 2},
+    {"name": "Spawn_16_SW_Pinwheel", "position": [-7.5, 0.0, -4.0], "forward": [0.062378, 0.0, 0.998053], "team": 2}
   ]
 }

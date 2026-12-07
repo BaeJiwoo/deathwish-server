@@ -98,7 +98,7 @@ Unity 클라이언트는 Bob이 보이는 메인 화면에서 **매치 시작**�
 /wasd
 ```
 
-클라이언트 프로젝트의 `Assets/DeathWishMovement/Scenes/MainMenu.unity`를 열고 **Play → 매치 시작**을 누릅니다. 기본 서버 주소는 `127.0.0.1:17779`입니다. 이 예제에서는 1번 방에 자리가 있어 Unity도 같은 방으로 배정됩니다. MockClient에서 WASD로 움직이면 Unity에서 상대 이동을 볼 수 있습니다.
+클라이언트 프로젝트의 `Assets/DeathWish/Scenes/MainMenu.unity`를 열고 **Play → 매치 시작**을 누릅니다. 기본 서버 주소는 `127.0.0.1:17779`입니다. 이 예제에서는 1번 방에 자리가 있어 Unity도 같은 방으로 배정됩니다. MockClient에서 WASD로 움직이면 Unity에서 상대 이동을 볼 수 있습니다.
 
 게임에서 **Esc → 메인 화면으로**를 선택하면 퇴장합니다. 서버 저장소의 설치기로 별도의 Unity 프로젝트에 구성한 진단용 씬의 접속 절차는 [Unity 연동 가이드](integrations/Unity/README.md)에 있습니다.
 

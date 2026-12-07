@@ -55,7 +55,7 @@ namespace DeathWish.Client
         private const double SNAPSHOT_BLEND_SECONDS = 0.1;
         private const int TIMEOUT_SECONDS = 5;
         private const int MAX_PORT = 65535;
-        private const int PRACTICE_PORT = 17781;
+        private static int PRACTICE_PORT => ServerConnectionSettings.PracticePort;
         private const int PRACTICE_ROOM_ID = 2;
 
         [SerializeField] private InputField _hostInput = null;
@@ -110,6 +110,7 @@ namespace DeathWish.Client
         private Material _cautionMaterial;
         private Shader _worldShader;
         private Material _skyMaterial;
+        private readonly Dictionary<CharacterId, Material> _characterMaterials = new Dictionary<CharacterId, Material>();
         private Material _localMaterial;
         private Material _remoteMaterial;
         private Material _positionGizmoMaterial;
@@ -153,10 +154,31 @@ namespace DeathWish.Client
         private bool _isPracticeLaunch;
         private int _generation;
 
+        public byte LocalMaxHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
         public byte LocalHealth { get; private set; } = GaitPlayer.MAX_HEALTH;
         public event Action<byte> LocalHealthChanged;
         public CombatScore LocalScore { get; private set; }
         public event Action<CombatScore> LocalScoreChanged;
+        private bool _teamMode;
+        public TeamMatchState TeamMatch => _playerId > 0 ? _client?.LatestTeamMatch : null;
+        public MatchTeam LocalTeam => TeamMatch?.TeamOf(_playerId) ?? MatchTeam.None;
+        private bool CanPlay => !_teamMode || TeamMatch?.Phase == MatchPhase.Playing;
+
+        /// <summary>Projects a living remote player's nameplate on the Unity main thread.</summary>
+        public bool TryGetTeamLabel(long id, out Vector3 screen)
+        {
+            screen = Vector3.zero;
+            if (id <= 0 || id == _playerId || _sceneCamera == null || !_markers.TryGetValue(id, out Transform marker) ||
+                !marker.gameObject.activeInHierarchy || !_combatPlayers.TryGetValue(id, out var gait) || gait.Health == 0)
+            {
+                return false;
+            }
+            Vector3 point = marker.position + Vector3.up * 2.1f;
+            screen = _sceneCamera.WorldToScreenPoint(point);
+            return screen.z > 0 && _sceneCamera.pixelRect.Contains(screen) &&
+                !Physics.Linecast(_sceneCamera.transform.position, point, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        }
+
         public bool IsMatchReady => _playerId != 0;
         public bool IsMatchPending => _isConnecting;
         public string MatchStatus => _status;
@@ -175,13 +197,14 @@ namespace DeathWish.Client
             }
         }
 
-        private void SetLocalHealth(byte health)
+        private void SetLocalHealth(byte health, byte maximum = GaitPlayer.MAX_HEALTH)
         {
-            _damageScreen?.SetHealth(health);
-            if (LocalHealth == health)
+            _damageScreen?.SetHealth(health, maximum);
+            if (LocalHealth == health && LocalMaxHealth == maximum)
             {
                 return;
             }
+            LocalMaxHealth = maximum;
             LocalHealth = health;
             LocalHealthChanged?.Invoke(health);
         }
@@ -222,8 +245,17 @@ namespace DeathWish.Client
             }
             if (_aimHud != null)
             {
-                _hitFeedback = new CrosshairHitFeedback(_aimHud.transform);
-                _damageScreen = new DamageScreenFeedback(_aimHud.transform);
+                _hitFeedback = _aimHud.GetComponentInChildren<CrosshairHitFeedback>(true);
+                if (_hitFeedback == null)
+                {
+                    // Older installed test scenes predate the authored feedback prefab.
+                    var feedback = Resources.Load<GameObject>("CombatFeedback");
+                    var instance = Instantiate(feedback, _aimHud.transform, false);
+                    instance.name = feedback.name;
+                    instance.transform.SetAsFirstSibling();
+                    _hitFeedback = instance.GetComponent<CrosshairHitFeedback>();
+                }
+                _damageScreen = _hitFeedback.GetComponent<DamageScreenFeedback>();
             }
             Shader shader = Resources.Load<Shader>("SyncTestWorld");
             var characterMatte = Resources.Load<Material>("CharacterMatte");
@@ -251,9 +283,14 @@ namespace DeathWish.Client
 
         private void Start()
         {
+            if (_isConfigured && !_useMatchMenu)
+            {
+                _hostInput.text = ServerConnectionSettings.Host;
+                _portInput.text = ServerConnectionSettings.Port.ToString(CultureInfo.InvariantCulture);
+            }
             if (!_useMatchMenu && _isConfigured && _isPracticeLaunch)
             {
-                _hostInput.text = "127.0.0.1";
+                _hostInput.text = ServerConnectionSettings.Host;
                 _portInput.text = PRACTICE_PORT.ToString(CultureInfo.InvariantCulture);
                 _roomInput.text = PRACTICE_ROOM_ID.ToString(CultureInfo.InvariantCulture);
                 Connect();
@@ -280,15 +317,15 @@ namespace DeathWish.Client
         }
 
         /// <summary>Begins one menu-requested match on the Unity main thread.</summary>
-        public void BeginMatch(string host, int port)
+        public void BeginMatch(string host, int port, CharacterId character = CharacterId.Bob, bool teamMode = false)
         {
             if (!_isConfigured || !isActiveAndEnabled || _client != null || _isConnecting)
             {
                 return;
             }
-            if (_isPracticeLaunch)
+            if (_isPracticeLaunch && !teamMode)
             {
-                host = "127.0.0.1";
+                host = ServerConnectionSettings.Host;
                 port = PRACTICE_PORT;
             }
             if (string.IsNullOrWhiteSpace(host) || port < 1 || port > MAX_PORT)
@@ -296,11 +333,13 @@ namespace DeathWish.Client
                 _status = "서버 주소와 포트(1–65535)를 확인해 주세요.";
                 return;
             }
-            int room = _isPracticeLaunch ? PRACTICE_ROOM_ID : JoinRoomRequest.AUTO_ROOM_ID;
-            _ = ConnectAsync(host.Trim(), port, room, true);
+            _teamMode = teamMode;
+            int room = _teamMode ? JoinRoomRequest.TEAM_ROOM_ID :
+                _isPracticeLaunch ? PRACTICE_ROOM_ID : JoinRoomRequest.AUTO_ROOM_ID;
+            _ = ConnectAsync(host.Trim(), port, room, true, character);
         }
 
-        private async Task ConnectAsync(string host, int port, int room, bool requestScores)
+        private async Task ConnectAsync(string host, int port, int room, bool requestScores, CharacterId? character = null)
         {
             _isConnecting = true;
             int generation = ++_generation;
@@ -316,7 +355,9 @@ namespace DeathWish.Client
                 {
                     timeout.CancelAfter(TimeSpan.FromSeconds(TIMEOUT_SECONDS));
                     await client.ConnectAsync(host, port, timeout.Token);
-                    JoinRoomResponse response = requestScores
+                    JoinRoomResponse response = character.HasValue
+                        ? await client.JoinCharacterRoomAsync(room, character.Value, timeout.Token)
+                        : requestScores
                         ? await client.JoinScoredCombatRoomAsync(room, timeout.Token)
                         : await client.JoinCombatFeedbackRoomAsync(room, timeout.Token);
                     if (response.Result != RoomJoinResult.Success)
@@ -333,12 +374,6 @@ namespace DeathWish.Client
                     {
                         return;
                     }
-                    await client.SubscribeBarriersAsync(timeout.Token);
-                    if (generation != _generation)
-                    {
-                        return;
-                    }
-
                     bool isMapCurrent = SelectMap(ack.MapId, ack.MapChecksum);
                     _usesServerAnimation = useServerAnimation;
                     _playerId = ack.PlayerId;
@@ -397,7 +432,7 @@ namespace DeathWish.Client
             ReadSnapshot(Time.unscaledTimeAsDouble);
             SetLocalScore(_client.LatestCombatScore);
             ReadDamageEvents(Time.unscaledTime);
-            bool canControl = LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
+            bool canControl = CanPlay && LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked;
             if (canControl)
             {
                 if (Input.GetKeyDown(KeyCode.C))
@@ -416,11 +451,6 @@ namespace DeathWish.Client
                     // Preserve the key-down direction even if the current send finishes after the keys are released.
                     _pendingDash = CaptureMovement(true, MovementButtons.Dash);
                 }
-                CaptureBarrierInput();
-            }
-            else
-            {
-                _pendingBarrier = null;
             }
 
             while (_client.TryReadRaycastResult(out string result))
@@ -430,7 +460,7 @@ namespace DeathWish.Client
             RefreshTelemetry();
 
             // A synchronous send failure can disconnect. Do not read connection state afterward.
-            if (LocalHealth > 0 && !_isSending && (Time.unscaledTime >= _nextInputSeconds || _actions.Count > 0 || _pendingDash.HasValue))
+            if ((LocalHealth > 0 || _teamMode) && !_isSending && (Time.unscaledTime >= _nextInputSeconds || _actions.Count > 0 || _pendingDash.HasValue))
             {
                 var movement = _pendingDash ?? CaptureMovement(canControl, MovementButtons.None);
                 _pendingDash = null;
@@ -516,10 +546,6 @@ namespace DeathWish.Client
                         {
                             await client.SendJumpAsync(timeout.Token);
                         }
-                    }
-                    if (generation == _generation && TryTakeBarrierInput(out short barrierYaw))
-                    {
-                        await client.SendSummonBarrierAsync(barrierYaw, timeout.Token);
                     }
                 }
             }
@@ -622,9 +648,12 @@ namespace DeathWish.Client
                     {
                         _actions.Clear();
                         _pendingDash = null;
-                        _pendingBarrier = null;
                     }
-                    SetLocalHealth(player.Health);
+                    if (_teamMode && (respawned || !wasPresent))
+                    {
+                        _yawDegrees = player.YawCentidegrees / 100f;
+                    }
+                    SetLocalHealth(player.Health, player.MaxHealth);
                 }
             }
         }
@@ -950,7 +979,7 @@ namespace DeathWish.Client
         private void LateUpdate()
         {
             _feedback?.Update(Time.unscaledTime);
-            _hitFeedback?.Update(Time.unscaledTime);
+            _hitFeedback?.Render(Time.unscaledTime);
             if (_sceneCamera != null)
             {
                 bool isZooming = _playerId != 0 && LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked &&
@@ -966,7 +995,7 @@ namespace DeathWish.Client
             }
             RenderWorld(Time.unscaledTimeAsDouble);
             _damageScreen?.Render(_yawDegrees, Time.unscaledTime);
-            if (_playerId == 0 || LocalHealth == 0 || !_hasFocus || Cursor.lockState != CursorLockMode.Locked ||
+            if (!CanPlay || _playerId == 0 || LocalHealth == 0 || !_hasFocus || Cursor.lockState != CursorLockMode.Locked ||
                 Time.frameCount == _captureFrame)
             {
                 return;
@@ -1193,6 +1222,16 @@ namespace DeathWish.Client
             _viewCamera.SetPositionAndRotation(pivot + boom, orbit);
         }
 
+        private Material CharacterMaterial(CharacterId id)
+        {
+            if (!_characterMaterials.TryGetValue(id, out Material material))
+            {
+                material = new Material(_localMaterial) { color = CharacterAppearanceCatalog.Get(id).Tint };
+                _characterMaterials.Add(id, material);
+            }
+            return material;
+        }
+
         private void RenderSnapshotPlayer(Transform marker, long id, Vector3 position, bool hasAnimation,
             AnimationRenderSample sample, bool isLocalPlayer, double nowSeconds)
         {
@@ -1250,7 +1289,16 @@ namespace DeathWish.Client
             {
                 if (!_serverCharacters.TryGetValue(id, out character))
                 {
-                    character = new ServerCharacterView(marker, _boxMesh, isLocalPlayer ? _localMaterial : _remoteMaterial);
+                    Material material = isLocalPlayer ? _localMaterial : _remoteMaterial;
+                    GameObject model = null;
+                    if (_useMatchMenu)
+                    {
+                        CharacterId selected = next.Gait.Character;
+                        var appearance = CharacterAppearanceCatalog.Get(selected);
+                        model = appearance.Model;
+                        material = CharacterMaterial(selected);
+                    }
+                    character = new ServerCharacterView(marker, _boxMesh, material, model);
                     _serverCharacters.Add(id, character);
                 }
                 double shotAgeSeconds = _shotStarts.TryGetValue(id, out double startSeconds)
@@ -1261,6 +1309,7 @@ namespace DeathWish.Client
             else
             {
                 Transform body = marker.GetChild(0);
+                if (_useMatchMenu) body.GetComponent<MeshRenderer>().sharedMaterial = CharacterMaterial(next.Gait.Character);
                 float halfHeightMeters = STANDING_BODY_HALF_HEIGHT_METERS - crouchDropMeters * 0.5f;
                 body.localPosition = Vector3.up * halfHeightMeters;
                 body.localScale = new Vector3(body.localScale.x, halfHeightMeters, body.localScale.z);
@@ -1446,9 +1495,10 @@ namespace DeathWish.Client
             bool canControl = _hasFocus && Cursor.lockState == CursorLockMode.Locked && _playerId != 0;
             if (_useMatchMenu)
             {
-                if (_aimHud.activeSelf != canControl)
+                bool showHud = canControl || (_teamMode && TeamMatch?.Phase == MatchPhase.Playing);
+                if (_aimHud.activeSelf != showHud)
                 {
-                    _aimHud.SetActive(canControl);
+                    _aimHud.SetActive(showHud);
                 }
                 if (_aimResult != null && canControl)
                 {
@@ -1520,7 +1570,6 @@ namespace DeathWish.Client
         {
             _actions.Clear();
             _pendingDash = null;
-            _pendingBarrier = null;
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
             _nextInputSeconds = 0;
@@ -1546,8 +1595,6 @@ namespace DeathWish.Client
         {
             _barrierView?.Dispose();
             _feedback?.Dispose();
-            _hitFeedback?.Dispose();
-            _damageScreen?.Dispose();
             _worldAudio?.Dispose();
             foreach (Mesh mesh in _labMeshes)
             {
@@ -1564,6 +1611,7 @@ namespace DeathWish.Client
             Destroy(_wallMaterial);
             Destroy(_cautionMaterial);
             Destroy(_skyMaterial);
+            foreach (Material material in _characterMaterials.Values) Destroy(material);
             Destroy(_localMaterial);
             Destroy(_remoteMaterial);
             Destroy(_positionGizmoMaterial);

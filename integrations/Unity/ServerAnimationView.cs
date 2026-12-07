@@ -190,14 +190,14 @@ namespace DeathWish.Client
         private readonly Vector3 _headScale;
         private readonly Vector3 _neckScale;
 
-        internal ServerCharacterView(Transform marker, Mesh boxMesh, Material material)
+        internal ServerCharacterView(Transform marker, Mesh boxMesh, Material material, GameObject selectedModel = null)
         {
             _root = new GameObject("ServerRig").transform;
             _root.SetParent(marker, false);
             var feet = new GameObject("Root").transform;
             feet.SetParent(_root, false);
 
-            var prefab = Resources.Load<GameObject>(MODEL_RESOURCE);
+            var prefab = selectedModel != null ? selectedModel : Resources.Load<GameObject>(MODEL_RESOURCE);
             if (prefab != null)
             {
                 GameObject model = UnityEngine.Object.Instantiate(prefab, feet, false);

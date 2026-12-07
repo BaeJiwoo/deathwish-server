@@ -6,8 +6,6 @@ namespace DeathWish.Client
 {
     public sealed partial class SyncTestClient
     {
-        private const double MAX_BARRIER_INPUT_AGE_SECONDS = 0.25;
-        private (short YawCentidegrees, double PressedAtSeconds)? _pendingBarrier;
         private readonly Dictionary<(long Owner, long Expires), BarrierLifetime> _barrierLifetimes =
             new Dictionary<(long, long), BarrierLifetime>();
         private readonly List<(long Owner, long Expires)> _finishedBarriers = new List<(long, long)>();
@@ -25,28 +23,6 @@ namespace DeathWish.Client
             {
                 State = state;
             }
-        }
-
-        private void CaptureBarrierInput()
-        {
-            if (Time.frameCount == _captureFrame || !Input.GetKeyDown(KeyCode.Q))
-            {
-                return;
-            }
-
-            // The player may turn again while a movement or shot write is still in flight.
-            float yawDegrees = Mathf.DeltaAngle(0f, _yawDegrees);
-            _pendingBarrier = ((short)Mathf.RoundToInt(yawDegrees * CENTIDEGREES_PER_DEGREE), Time.unscaledTimeAsDouble);
-            _nextInputSeconds = 0f;
-        }
-
-        private bool TryTakeBarrierInput(out short yawCentidegrees)
-        {
-            var pending = _pendingBarrier;
-            _pendingBarrier = null;
-            yawCentidegrees = pending.GetValueOrDefault().YawCentidegrees;
-            return pending.HasValue && LocalHealth > 0 && _hasFocus && Cursor.lockState == CursorLockMode.Locked &&
-                Time.unscaledTimeAsDouble - pending.Value.PressedAtSeconds <= MAX_BARRIER_INPUT_AGE_SECONDS;
         }
 
         private void ApplyBarrierRoster(IReadOnlyList<BarrierState> barriers)

@@ -20,7 +20,7 @@ internal static class SpawnSelector
     /// empty room, where every point scores the same, still spread over the map.</param>
     /// <returns>An index into <paramref name="spawns"/>, or -1 when players occupy every spawn.</returns>
     internal static int Select(IReadOnlyList<Vector3> spawns, IReadOnlyList<Vector3> livingPlayers,
-        Func<Vector3, Vector3, bool> hasLineOfSight, int rotation)
+        Func<Vector3, Vector3, bool> hasLineOfSight, int rotation, IReadOnlyList<Vector3>? opponents = null)
     {
         int best = -1;
         bool isBestHidden = false;
@@ -36,7 +36,7 @@ internal static class SpawnSelector
 
             bool isHidden = true;
             float nearestMeters = float.MaxValue;
-            foreach (Vector3 player in livingPlayers)
+            foreach (Vector3 player in opponents ?? livingPlayers)
             {
                 nearestMeters = MathF.Min(nearestMeters, Vector3.Distance(spawn, player));
                 if (isHidden && hasLineOfSight(Eye(player), Eye(spawn)))

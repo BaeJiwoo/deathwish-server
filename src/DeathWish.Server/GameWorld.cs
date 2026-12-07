@@ -53,6 +53,7 @@ public sealed partial class GameWorld
     /// markers do. Tests that script a walk from the origin turn it off; servers leave it on.
     /// </summary>
     internal bool UsesMapSpawns { get; set; } = true;
+    private readonly CharacterCatalog _characters;
     private readonly int _maxCommandsPerTick;
     private readonly float _gravityMetersPerSecondSquared;
     private PlayerState[] _publishedPlayers = Array.Empty<PlayerState>();
@@ -81,8 +82,9 @@ public sealed partial class GameWorld
     internal GameWorld(int roomId, int admissionCapacity = DEFAULT_ADMISSION_CAPACITY,
         int maxCommandsPerTick = DEFAULT_MAX_COMMANDS_PER_TICK, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        byte mapId = GameMaps.FLAT)
+        byte mapId = GameMaps.FLAT, CharacterCatalog? characters = null)
     {
+        _characters = characters ?? CharacterCatalog.Default;
         if (roomId < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(roomId));
@@ -106,6 +108,17 @@ public sealed partial class GameWorld
             Colliders = map.Colliders;
             MapChecksum = map.Checksum;
             _mapSpawns = map.Spawns;
+            if (IsTeamWorld)
+            {
+                _teamSpawns = map.Markers.GroupBy(marker => marker.Team).ToDictionary(g => g.Key, g => g.ToArray());
+                foreach (MatchTeam team in new[] { MatchTeam.Blue, MatchTeam.Red })
+                {
+                    if (!_teamSpawns.TryGetValue(team, out var markers) || markers.Length < JoinRoomRequest.TEAM_SIZE)
+                    {
+                        throw new InvalidDataException($"Insufficient spawns for {team}.");
+                    }
+                }
+            }
         }
     }
 
@@ -168,11 +181,26 @@ public sealed partial class GameWorld
                     }
                     long playerId = checked(_lastPlayerId + 1);
                     _physics ??= CreatePhysicsSimulation();
-                    Vector3 spawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? FindSpawnPosition() : FindSpawnPosition();
+                    MatchTeam team = IsTeamWorld ? NextTeam() : MatchTeam.None;
+                    SpawnMarker? marker = IsTeamWorld ? ChooseTeamSpawn(team) : null;
+                    Vector3 spawn = IsTeamWorld
+                        ? (marker ?? throw new InvalidDataException("No free team starting marker.")).Position
+                        : UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? FindSpawnPosition() : FindSpawnPosition();
                     if (IsSpawnBlockedByBarrier(spawn)) spawn = FindSpawnPosition();
                     BodyHandle body = _physics.AddPlayer(spawn);
                     admission.Movement.StartConnectionTimeout();
-                    var joined = new WorldPlayer(body, new PlayerState(playerId, admission.Session.SessionId, spawn));
+                    var profile = _characters[admission.Character ?? CharacterId.Bob];
+                    var state = new PlayerState(playerId, admission.Session.SessionId, spawn)
+                    {
+                        Character = admission.Character ?? CharacterId.Bob,
+                        Health = profile.MaxHealth
+                    };
+                    var joined = new WorldPlayer(body, state, profile);
+                    if (IsTeamWorld)
+                    {
+                        joined.Team = team;
+                        joined.YawCentidegrees = marker!.Value.YawCentidegrees;
+                    }
                     _players.Add(admission, joined);
                     _lastPlayerId = playerId;
                     changed = true;
@@ -211,8 +239,24 @@ public sealed partial class GameWorld
                 admission.Session.CloseInactiveConnection();
             }
         }
-        TickBarriers();
-        changed |= StepPhysics(deltaTimeSeconds, isTimingEnabled, ref stageTimes);
+        bool rosterChanged = changed;
+        if (IsTeamWorld)
+        {
+            UpdateTeamPhase(rosterChanged);
+        }
+        if (!IsTeamWorld || _teamPhase == MatchPhase.Playing)
+        {
+            changed |= TickBarriers();
+            changed |= StepPhysics(deltaTimeSeconds, isTimingEnabled, ref stageTimes);
+        }
+        else
+        {
+            DiscardLobbyInput();
+        }
+        if (IsTeamWorld)
+        {
+            FinishAndPublishTeamMatch(rosterChanged);
+        }
         if (isTimingEnabled)
         {
             stageTimes.SimulationTicks += Stopwatch.GetTimestamp() - stageStarted;
@@ -349,6 +393,7 @@ public sealed partial class GameWorld
         byte[]? animationFrame = null;
         byte[]? gaitFrame = null;
         byte[]? aimedGaitFrame = null;
+        byte[]? characterFrame = null;
         byte[]? combatFrame = null;
         byte[]? locomotionFrame = null;
         long timeMicroseconds = SimulationTimeMicroseconds;
@@ -362,8 +407,13 @@ public sealed partial class GameWorld
             // Each format shares the replaceable snapshot slot; all records come from this tick.
             if (!admission.IsDeparted && !admission.Session.IsDisconnected)
             {
+                if (admission.Movement.IsSkillHudSubscribed && admission.Character.HasValue)
+                {
+                    SendSkillHudIfChanged(admission, pair.Value, timeMicroseconds);
+                }
                 byte[] frame = admission.Mode switch
                 {
+                    SnapshotMode.ScoredCombat when admission.Character.HasValue => characterFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.ScoredCombat),
                     SnapshotMode.Locomotion or SnapshotMode.CombatFeedback or SnapshotMode.ScoredCombat => locomotionFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Locomotion),
                     SnapshotMode.Combat => combatFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Combat),
                     SnapshotMode.Gait => gaitFrame ??= EncodeGaitSnapshot(positions, activePlayers, timeMicroseconds, SnapshotMode.Gait),
@@ -387,11 +437,12 @@ public sealed partial class GameWorld
             uint phase = unchecked((uint)(ulong)(cycles * GaitPlayer.PHASE_UNITS_PER_CYCLE));
             AimAngles aim = player.Aim ?? new AimAngles(player.YawCentidegrees, 0);
             gait[index] = new GaitPlayer(player.State.PlayerId, player.YawCentidegrees, player.IsWalking, phase, aim,
-                player.State.Health, player.State.Life, player.Mode);
+                player.State.Health, player.State.Life, player.Mode, player.State.Character, player.MaxHealth);
         }
         var snapshot = new GaitWorldSnapshot(positions, timeMicroseconds, gait);
         return mode switch
         {
+            SnapshotMode.ScoredCombat => GaitSnapshotCodec.EncodeCharacters(snapshot),
             SnapshotMode.Locomotion => GaitSnapshotCodec.EncodeLocomotion(snapshot),
             SnapshotMode.Combat => GaitSnapshotCodec.EncodeCombat(snapshot),
             _ => GaitSnapshotCodec.Encode(snapshot, mode == SnapshotMode.AimedGait)
@@ -429,7 +480,9 @@ public sealed partial class GameWorld
 
             Vector3 direction = admission.Movement.GetDirection(out AimAngles? aim, out MovementButtons buttons, out Vector3? dash);
             player.Aim = aim;
-            Vector3 velocity = GetMovementVelocity(player, direction, buttons, dash, deltaTimeSeconds);
+            SkillDefinition? dashSkill = player.QueuedSkillDash.HasValue ? player.Profile.Skill : null;
+            Vector3 velocity = GetMovementVelocity(player, direction, buttons, player.QueuedSkillDash ?? dash, dashSkill, deltaTimeSeconds);
+            player.QueuedSkillDash = null;
             player.HasMovementIntent = velocity != Vector3.Zero;
             _physics.SetHorizontalVelocity(player.Body, velocity.X, velocity.Z);
             if (player.IsJumping && _physics.GetMotion(player.Body).VerticalVelocityMetersPerSecond <= 0 &&
@@ -490,10 +543,20 @@ public sealed partial class GameWorld
                 {
                     // Insert after physics so the first published foot position is exactly the spawn point.
                     // Maps without spawn markers keep the original respawn at the origin.
-                    Vector3 respawn = UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? Vector3.Zero : Vector3.Zero;
+                    SpawnMarker? marker = IsTeamWorld ? ChooseTeamSpawn(player.Team) : null;
+                    if (IsTeamWorld && !marker.HasValue)
+                    {
+                        continue;
+                    }
+                    Vector3 respawn = marker?.Position ?? (UsesMapSpawns && _mapSpawns.Count > 0 ? ChooseMapSpawn() ?? Vector3.Zero : Vector3.Zero);
+                    if (marker.HasValue)
+                    {
+                        player.YawCentidegrees = marker.Value.YawCentidegrees;
+                        player.Aim = null;
+                    }
                     if (IsSpawnBlockedByBarrier(respawn)) respawn = FindSpawnPosition();
                     player.Body = _physics.AddPlayer(respawn);
-                    player.State = player.State with { Position = respawn, Health = GaitPlayer.MAX_HEALTH, Life = player.State.Life + 1 };
+                    player.State = player.State with { Position = respawn, Health = player.MaxHealth, Life = player.State.Life + 1 };
                     player.ProtectedUntilMicroseconds = SimulationTimeMicroseconds + SPAWN_PROTECTION_MICROSECONDS;
                     changed = true;
                 }
@@ -514,18 +577,18 @@ public sealed partial class GameWorld
     }
 
     private Vector3 GetMovementVelocity(WorldPlayer player, Vector3 direction, MovementButtons buttons,
-        Vector3? dash, float deltaTimeSeconds)
+        Vector3? dash, SkillDefinition? dashSkill, float deltaTimeSeconds)
     {
         if (_physics!.SetCrouched(player.Body, (buttons & MovementButtons.Crouch) != 0))
         {
             player.DashEndsAtMicroseconds = 0;
             player.Mode = LocomotionMode.Crouch;
-            return direction * CROUCH_SPEED_METERS_PER_SECOND;
+            return direction * (player.WalkSpeed * CROUCH_SPEED_METERS_PER_SECOND / MOVEMENT_SPEED_METERS_PER_SECOND);
         }
 
         bool isSprinting = direction != Vector3.Zero && (buttons & MovementButtons.Sprint) != 0;
         player.Mode = isSprinting ? LocomotionMode.Sprint : LocomotionMode.Walk;
-        Vector3 normalVelocity = direction * (isSprinting ? SPRINT_SPEED_METERS_PER_SECOND : MOVEMENT_SPEED_METERS_PER_SECOND);
+        Vector3 normalVelocity = direction * player.WalkSpeed * (isSprinting ? SPRINT_SPEED_METERS_PER_SECOND / MOVEMENT_SPEED_METERS_PER_SECOND : 1f);
         long tickStart = (long)Math.Round((_simulationTimeSeconds - deltaTimeSeconds) * MICROSECONDS_PER_SECOND);
         if (dash is Vector3 requestedDirection && tickStart >= player.NextDashAtMicroseconds)
         {
@@ -533,7 +596,9 @@ public sealed partial class GameWorld
             player.DashDirection = requestedDirection.LengthSquared() > 0f
                 ? Vector3.Normalize(requestedDirection) : new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
             player.DashEndsAtMicroseconds = tickStart + DASH_DURATION_MICROSECONDS;
-            player.NextDashAtMicroseconds = tickStart + DASH_COOLDOWN_MICROSECONDS;
+            player.DashSpeed = dashSkill?.DashSpeedMetersPerSecond ?? DASH_SPEED_METERS_PER_SECOND;
+            player.DashCooldownMicroseconds = dashSkill?.CooldownMicroseconds ?? DASH_COOLDOWN_MICROSECONDS;
+            player.NextDashAtMicroseconds = tickStart + player.DashCooldownMicroseconds;
         }
         long remainingMicroseconds = player.DashEndsAtMicroseconds - tickStart;
         if (remainingMicroseconds <= 0)
@@ -544,7 +609,7 @@ public sealed partial class GameWorld
         // Weight the last partial tick so dash distance stays independent of the server tick rate.
         float dashFraction = (float)Math.Min(1, remainingMicroseconds / (deltaTimeSeconds * MICROSECONDS_PER_SECOND));
         player.Mode = LocomotionMode.Dash;
-        return Vector3.Lerp(normalVelocity, player.DashDirection * DASH_SPEED_METERS_PER_SECOND, dashFraction);
+        return Vector3.Lerp(normalVelocity, player.DashDirection * player.DashSpeed, dashFraction);
     }
 
     private static void UpdateAnimation(WorldPlayer player, Vector3 travel, float deltaTimeSeconds)
@@ -628,7 +693,11 @@ public sealed partial class GameWorld
             Vector3 point = origin + direction * hit.DistanceMeters;
             string name = hit.Player != null ? $"player {hit.Player.State.PlayerId}" : "terrain";
             result = FormattableString.Invariant($"Raycast hit {name} at ({point.X:F2}, {point.Y:F2}, {point.Z:F2}), {hit.DistanceMeters:F2} m");
-            if (hit.Player != null && IsSpawnProtected(hit.Player))
+            if (IsTeamWorld && hit.Player != null && hit.Player.Team == shooter.Team)
+            {
+                result += " [Friendly]";
+            }
+            else if (hit.Player != null && IsSpawnProtected(hit.Player))
             {
                 result += " [Protected]";
                 Console.WriteLine($"[Hit] room={RoomId} shooter={shooter.State.PlayerId} target={hit.Player.State.PlayerId} zone=Protected");
@@ -781,6 +850,18 @@ public sealed partial class GameWorld
         }
         else
         {
+            if (IsTeamWorld)
+            {
+                if (shooter.Team == MatchTeam.Blue)
+                {
+                    _blueKills++;
+                }
+                else
+                {
+                    _redKills++;
+                }
+                _teamStateDirty = true;
+            }
             shooter.Kills++;
             target.Deaths++;
             SendCombatScore(firingAdmission, shooter);
@@ -855,13 +936,14 @@ public sealed partial class GameWorld
         _stopped = true;
     }
 
-    private sealed class WorldPlayer(BodyHandle body, PlayerState state)
+    private sealed class WorldPlayer(BodyHandle body, PlayerState state, CharacterProfile profile)
     {
         private const int FULL_TURN_CENTIDEGREES = 36_000;
         private const int HALF_TURN_CENTIDEGREES = FULL_TURN_CENTIDEGREES / 2;
         private const int BACKWARD_THRESHOLD_CENTIDEGREES = 9_000;
         private const int MAX_HIP_TWIST_CENTIDEGREES = 7_500;
 
+        internal MatchTeam Team { get; set; }
         internal int Kills { get; set; }
         internal int Deaths { get; set; }
         internal int Assists { get; set; }
@@ -875,13 +957,20 @@ public sealed partial class GameWorld
         internal Vector3 DashDirection { get; set; }
         internal long DashEndsAtMicroseconds { get; set; }
         internal long NextDashAtMicroseconds { get; set; }
-        internal long NextBarrierAtMicroseconds { get; set; }
+        internal long NextSkillAtMicroseconds { get; set; }
+        internal long DashCooldownMicroseconds { get; set; }
+        internal SkillHudState? LastSkillHud { get; set; }
         internal double WalkPhaseSeconds { get; set; }
         internal short YawCentidegrees { get; set; }
         internal AimAngles? Aim { get; set; }
         internal long RespawnAtMicroseconds { get; set; }
         /// <summary>Simulation time when respawn protection ends; zero (never protected) until the first respawn.</summary>
         internal long ProtectedUntilMicroseconds { get; set; }
+        internal CharacterProfile Profile { get; } = profile;
+        internal float DashSpeed { get; set; }
+        internal byte MaxHealth => Profile.MaxHealth;
+        internal float WalkSpeed => Profile.MoveSpeedMetersPerSecond;
+        internal Vector3? QueuedSkillDash { get; set; }
         internal BodyHandle Body { get; set; } = body;
         internal PlayerState State { get; set; } = state;
         internal ShotPoseHistory ShotHistory { get; } = new();

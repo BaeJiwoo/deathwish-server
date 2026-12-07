@@ -50,10 +50,50 @@ if (args.Length == 1 && args[0] == "--server-config")
     return 0;
 }
 
+if (args.Length == 1 && args[0] == "--player-sync")
+{
+    MovementInputTests.Run();
+    await MovementTests.RunAsync();
+    await SnapshotTests.RunAsync();
+    await GameServerTests.RunAsync();
+    await RoomClientTests.RunAsync();
+    return 0;
+}
+
 if (args.Length == 1 && args[0] == "--practice-room")
 {
     PracticeRoomTests.Run();
     AnimationWorldTests.VerifyCombatScores();
+    return 0;
+}
+
+if (args.Length == 3 && args[0] == "--team-fill" && int.TryParse(args[2], out int teamPort))
+{
+    await TeamPlaytest.FillForUnityAsync(args[1], teamPort);
+    return 0;
+}
+
+if (args.Length == 2 && args[0] == "--team-hybrid")
+{
+    await TeamPlaytest.RunAsync(args[1]);
+    return 0;
+}
+
+if (args.Length == 1 && args[0] == "--team-playtest")
+{
+    await TeamPlaytest.RunAsync();
+    return 0;
+}
+
+if (args.Length == 1 && args[0] == "--team-match")
+{
+    MatchmakingTests.VerifyTeamMatch();
+    return 0;
+}
+
+if (args.Length == 1 && args[0] == "--characters")
+{
+    MatchmakingTests.VerifyCharacterSelection();
     return 0;
 }
 
@@ -72,6 +112,7 @@ if (args.Length == 1 && args[0] == "--muzzle-shots")
 }
 
 MatchmakingTests.Run();
+MatchmakingTests.VerifyTeamMatch();
 ServerOptionsTests.Run();
 ServerYamlTests.Run();
 GravityTests.Run();

@@ -1,0 +1,4 @@
+id: bob
+maxHealth: 100
+moveSpeedMetersPerSecond: 5
+skill: barrier

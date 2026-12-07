@@ -15,10 +15,10 @@ public sealed class Room
 
     internal Room(int roomId, object sync, int admissionCapacity, int maxCommandsPerTick, TimeProvider? timeProvider = null,
         float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        byte mapId = GameMaps.FLAT)
+        byte mapId = GameMaps.FLAT, CharacterCatalog? characters = null)
     {
         RoomId = roomId;
-        World = new GameWorld(roomId, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId);
+        World = new GameWorld(roomId, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId, characters);
         _sync = sync;
     }
 

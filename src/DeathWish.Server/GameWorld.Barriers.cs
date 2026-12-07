@@ -7,12 +7,11 @@ namespace DeathWish.Server;
 
 public sealed partial class GameWorld
 {
-    private const long BARRIER_COOLDOWN_MICROSECONDS = 5_000_000;
     private readonly Dictionary<WorldAdmission, Barrier> _barriers = new();
     private readonly List<Barrier> _endedBarriers = new();
 
     // Run before shots and movement so every participant observes the same cast/expiry order within a tick.
-    private void TickBarriers()
+    private bool TickBarriers()
     {
         long now = SimulationTimeMicroseconds;
         for (int index = _endedBarriers.Count - 1; index >= 0; index--)
@@ -40,6 +39,7 @@ public sealed partial class GameWorld
             changed = true;
         }
 
+        bool healthChanged = false;
         bool hasNewSubscriber = false;
         foreach ((WorldAdmission admission, WorldPlayer player) in _players)
         {
@@ -49,20 +49,82 @@ public sealed partial class GameWorld
                 continue;
             }
             hasNewSubscriber |= !player.HasReceivedBarrierRoster;
-            if (admission.Movement.TryTakeBarrierRequest(out short yaw) && player.State.IsAlive &&
-                now >= player.NextBarrierAtMicroseconds && !_barriers.ContainsKey(admission))
+            if (!admission.Movement.TryTakeBarrierRequest(out short yaw, out bool equipped) || !player.State.IsAlive)
             {
-                if (TrySummonBarrier(admission, player, yaw, now))
-                {
-                    player.NextBarrierAtMicroseconds = checked(now + BARRIER_COOLDOWN_MICROSECONDS);
-                    changed = true;
-                }
+                continue;
+            }
+            if (IsTeamWorld || player.Profile.Skill is not SkillDefinition skill)
+            {
+                continue;
+            }
+            switch (skill.Id)
+            {
+                case SkillId.Dash when equipped:
+                    float radians = yaw / CENTIDEGREES_PER_RADIAN;
+                    player.QueuedSkillDash = new Vector3(MathF.Sin(radians), 0, MathF.Cos(radians));
+                    break;
+                case SkillId.Recover when equipped && now >= player.NextSkillAtMicroseconds && player.State.Health < player.MaxHealth:
+                    player.State = player.State with { Health = (byte)Math.Min(player.MaxHealth, player.State.Health + skill.HealAmount) };
+                    player.NextSkillAtMicroseconds = now + skill.CooldownMicroseconds;
+                    healthChanged = true;
+                    break;
+                case SkillId.Barrier when now >= player.NextSkillAtMicroseconds && !_barriers.ContainsKey(admission):
+                    if (TrySummonBarrier(admission, player, yaw, now))
+                    {
+                        player.NextSkillAtMicroseconds = now + skill.CooldownMicroseconds;
+                        changed = true;
+                    }
+                    break;
             }
         }
         if (changed || hasNewSubscriber)
         {
             SendBarrierRoster(changed);
         }
+        return healthChanged;
+    }
+
+    private void SendSkillHudIfChanged(WorldAdmission owner, WorldPlayer player, long now)
+    {
+        if (player.Profile.Skill is not SkillDefinition skill)
+        {
+            return;
+        }
+        long readyAt = player.NextSkillAtMicroseconds;
+        long duration = skill.CooldownMicroseconds;
+        if (skill.Id == SkillId.Dash)
+        {
+            readyAt = player.NextDashAtMicroseconds;
+            duration = player.DashCooldownMicroseconds;
+        }
+        else if (skill.Id == SkillId.Barrier && _barriers.TryGetValue(owner, out Barrier barrier))
+        {
+            readyAt = Math.Max(readyAt, barrier.EndedAtMicroseconds);
+            duration = Math.Max(duration, BarrierState.LIFETIME_MICROSECONDS);
+        }
+
+        long remaining = Math.Max(0, readyAt - now);
+        SkillAvailability status = !player.State.IsAlive ? SkillAvailability.Eliminated :
+            remaining > 0 ? SkillAvailability.CoolingDown :
+            skill.Id == SkillId.Recover && player.State.Health == player.MaxHealth ? SkillAvailability.FullHealth :
+            skill.Id == SkillId.Dash && player.Mode == LocomotionMode.Crouch ? SkillAvailability.Crouched :
+            SkillAvailability.Ready;
+        ushort tenths = status == SkillAvailability.CoolingDown ? ToTenths(remaining) : (ushort)0;
+        ushort total = status == SkillAvailability.CoolingDown ? ToTenths(duration) : (ushort)0;
+        SkillHudState? last = player.LastSkillHud;
+        if (last != null && last.Availability == status && last.RemainingTenths == tenths && last.TotalTenths == total)
+        {
+            return;
+        }
+        var state = new SkillHudState(player.State.Character, skill.Id, status, tenths, total);
+        player.LastSkillHud = state;
+        owner.Session.Send(state.Encode());
+    }
+
+    private static ushort ToTenths(long microseconds)
+    {
+        const long MICROSECONDS_PER_TENTH = 100_000;
+        return checked((ushort)((microseconds + MICROSECONDS_PER_TENTH - 1) / MICROSECONDS_PER_TENTH));
     }
 
     private bool TrySummonBarrier(WorldAdmission owner, WorldPlayer player, short yaw, long now)

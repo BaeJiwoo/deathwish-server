@@ -17,7 +17,7 @@ namespace DeathWish.UnitySceneChecks
         public static void Run()
         {
             Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            EditorSceneManager.OpenScene("Assets/DeathWishMovement/Scenes/SyncTestScene.unity");
+            EditorSceneManager.OpenScene("Assets/DeathWish/Scenes/SyncTestScene.unity");
             var clients = UnityEngine.Object.FindObjectsByType<SyncTestClient>(FindObjectsSortMode.None);
             Require(clients.Length == 1, "one preplaced client component");
             Require(UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None).Length == 1, "one preplaced Canvas");

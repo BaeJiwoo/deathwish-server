@@ -2,6 +2,14 @@
 
 Atrium에서 봇 9명과 플레이하거나 K/D/A 집계를 재현하려면 [9봇 개인전 테스트](BotPractice.md)를 참고하세요.
 
+단계별 구현 계획의 이동·스냅숏 검증은 저장소 루트에서 다음 명령으로 실행합니다.
+
+```powershell
+dotnet run --project tests/DeathWish.ConnectionTests -c Release -- --player-sync
+```
+
+입력 시퀀스·250ms 만료·이동 속도, 전체 스냅숏과 전송 병합을 검사한 뒤 실제 TCP 클라이언트 2개로 입장·이동·동일 틱 스냅숏·퇴장·서버 종료를 확인합니다. 서버 수명 주기 검사는 사선에 엄폐물이 없는 `Flat` 맵을 명시하므로 기본 맵 선택에 영향을 받지 않습니다. 성공 시 종료 코드는 0입니다. TCP 연결이 제한된 환경에서는 실패 원인을 확인해야 하며 Unity Play 모드 검증은 별도로 수행합니다.
+
 총구 기준 사격은 저장소 루트에서 `dotnet run --project tests/DeathWish.ConnectionTests -c Release -- --muzzle-shots`로 검사합니다. 총신이 벽에 닿으면 발사 이벤트와 피해가 모두 없어야 합니다. 총신은 자유롭고 사선만 벽에 가리면 벽 탄착과 발사 이벤트가 생깁니다. 100m 사거리, 방벽 소유자, 클릭 당시 총구의 리와인드도 확인합니다.
 
 Windows의 VS Code와 Unity에서 DeathWish 서버를 수동으로 확인하는 방법입니다. 먼저 **서버 실행 → 클라이언트 접속 → 이동 → 두 클라이언트 동기화** 순서로 진행합니다.
@@ -115,7 +123,7 @@ Tick ...: (X, Y, Z)  Players=1  Yaw=...
 
 ## 5. Unity 접속과 이동
 
-1. `deathwish-client`의 `Assets/DeathWishMovement/Scenes/MainMenu.unity`에서 **Play**를 누릅니다.
+1. `deathwish-client`의 `Assets/DeathWish/Scenes/MainMenu.unity`에서 **Play**를 누릅니다.
 2. Bob이 보이는 화면에서 **옵션**을 열고 서버 주소 `127.0.0.1`, 포트 `7777`을 입력해 **적용**합니다. 이 가이드의 서버 포트가 클라이언트 초기값 `17779`와 다르므로 먼저 맞춥니다.
 3. **매치 시작**을 누릅니다. 다른 참가자가 없는 테스트 서버라면 앞서 실행한 MockClient와 같은 1번 방에 입장합니다. MockClient 콘솔의 `Players`가 2로 늘어나는지 확인합니다.
 4. 게임 창에서 바로 WASD로 이동하고 마우스로 시점을 회전합니다. 에디터 Scene 뷰에서 위치 Gizmo를 켜면 플레이어 ID와 위치도 확인할 수 있습니다.
@@ -252,3 +260,20 @@ Movement requires refresh and expires on the server. `/wasd` remains the existin
 ### Unity 전투 피드백 검사
 
 클라이언트의 독립 테스트 복사본에 서버의 `tests/UnitySceneChecks/Editor/CombatFeedbackSceneCheck.cs`를 `Assets/Editor` 아래에 넣고 Unity를 `-batchmode -projectPath <테스트 복사본> -executeMethod DeathWish.UnitySceneChecks.CombatFeedbackSceneCheck.Run`으로 실행한다. 이 검사는 서버 연결 없이 피격 방향·부활 처리, 혈관 마스크, 발사음과 발걸음 재생 경로를 확인한다. 실제 플레이 조작 순서는 클라이언트 `docs/Testing.md`의 전투 피드백 항목에 있다.
+
+## 3대3 팀전 검증
+
+서버 저장소에서 실행한다. 첫 명령은 규칙을 서버 틱으로 검증한다. 두 번째는 독립 루프백 서버에서 실제 시간으로 여섯 세션을 연결해 3초 카운트다운과 5분 전투를 진행한다.
+
+```powershell
+dotnet run -c Release --project tests/DeathWish.ConnectionTests -- --team-match
+dotnet run -c Release --project tests/DeathWish.ConnectionTests -- --team-playtest
+```
+
+Unity에서 **Tools → DeathWish → Build 3v3 Playtest Player**로 Windows 플레이어를 만든 후 다음 명령으로 양 팀 화면을 함께 확인한다. 이 명령은 임시 서버, 블루·레드 Windows 플레이어 한 개씩, 나머지 네 자리를 채우는 MockClient를 시작한다. 결과 화면과 메뉴 복귀까지 확인하면 이 실행에서 만든 프로세스가 종료된다. 양 팀의 HUD와 결과 PNG, 플레이어 로그가 `test-results/team-playtest/<실행 ID>`에 생성된다.
+
+```powershell
+dotnet run -c Release --project tests/DeathWish.ConnectionTests -- --team-hybrid .local/team-3v3-client/deathwish-client.exe
+```
+
+직접 조작할 때는 클라이언트 저장소 `docs/Testing.md`의 3대3 팀 데스매치 항목을 따른다.

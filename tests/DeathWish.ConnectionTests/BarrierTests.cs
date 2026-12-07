@@ -89,7 +89,7 @@ internal static partial class AnimationWorldTests
     private static void VerifyBarrierLife()
     {
         var sessions = new SessionManager();
-        var rooms = new RoomManager(sessions, 2, 8, 8, new ManualTimeProvider());
+        var rooms = new RoomManager(sessions, 2, 8, 8, new ManualTimeProvider(), characters: EquippedCharacterFixture.Catalog);
         GameWorld world = rooms.GetWorlds()[0];
         GameWorld otherWorld = rooms.GetWorlds()[1];
         var caster = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
@@ -163,7 +163,7 @@ internal static partial class AnimationWorldTests
     private static void VerifyBarrierShots()
     {
         var sessions = new SessionManager();
-        var rooms = new RoomManager(sessions, 2, 8, 8, new ManualTimeProvider());
+        var rooms = new RoomManager(sessions, 2, 8, 8, new ManualTimeProvider(), characters: EquippedCharacterFixture.Catalog);
         GameWorld world = rooms.GetWorlds()[0];
         var caster = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
         var target = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
@@ -248,7 +248,7 @@ internal static partial class AnimationWorldTests
     private static void VerifyBarrierPlacementAgainstTerrain()
     {
         var sessions = new SessionManager();
-        RoomManager rooms = CreateRoomWithWall(sessions);
+        RoomManager rooms = CreateRoomWithWall(sessions, EquippedCharacterFixture.Catalog);
         GameWorld world = rooms.GetWorlds()[0];
         var caster = new EmbeddedChannel(new GameChannelHandler(sessions, rooms));
         try

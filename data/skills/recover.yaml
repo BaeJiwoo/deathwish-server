@@ -1,0 +1,3 @@
+id: recover
+cooldownMs: 5000
+healAmount: 25

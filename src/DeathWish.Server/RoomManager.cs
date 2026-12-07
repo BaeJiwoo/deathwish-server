@@ -13,6 +13,7 @@ public sealed class RoomManager
     private readonly Dictionary<int, Room> _rooms;
     private readonly Dictionary<Guid, Membership> _membership = new();
     private readonly Dictionary<Guid, PendingSeat> _pendingSeats = new();
+    private readonly int _ordinaryRoomCount;
     private Room? _practiceRoom;
     private bool _accepting = true;
 
@@ -22,7 +23,7 @@ public sealed class RoomManager
 
     internal RoomManager(SessionManager sessions, int roomCount, int admissionCapacity, int maxCommandsPerTick,
         TimeProvider? timeProvider = null, float gravityMetersPerSecondSquared = ServerOptions.DEFAULT_GRAVITY_METERS_PER_SECOND_SQUARED,
-        IReadOnlyList<byte>? roomMaps = null)
+        IReadOnlyList<byte>? roomMaps = null, CharacterCatalog? characters = null, bool enableTeamMatch = false)
     {
         ArgumentNullException.ThrowIfNull(sessions);
         if (roomCount < 1) throw new ArgumentOutOfRangeException(nameof(roomCount));
@@ -31,6 +32,7 @@ public sealed class RoomManager
             throw new ArgumentException("Expected one map per room.", nameof(roomMaps));
         }
 
+        _ordinaryRoomCount = roomCount;
         _sessions = sessions;
         _clock = timeProvider ?? TimeProvider.System;
         _rooms = new Dictionary<int, Room>(roomCount);
@@ -39,7 +41,12 @@ public sealed class RoomManager
             int roomId = index + 1;
             // Without an explicit layout, keep the test layout: flat rooms and PhysicsLab last.
             byte mapId = roomMaps?[index] ?? (roomId == roomCount ? GameMaps.PHYSICS_LAB : GameMaps.FLAT);
-            _rooms.Add(roomId, new Room(roomId, _sync, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId));
+            _rooms.Add(roomId, new Room(roomId, _sync, admissionCapacity, maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, mapId, characters));
+        }
+        if (enableTeamMatch)
+        {
+            _rooms.Add(JoinRoomRequest.TEAM_ROOM_ID, new Room(JoinRoomRequest.TEAM_ROOM_ID, _sync, admissionCapacity,
+                maxCommandsPerTick, timeProvider, gravityMetersPerSecondSquared, GameMaps.ATRIUM, characters));
         }
     }
 
@@ -60,14 +67,14 @@ public sealed class RoomManager
     internal RoomJoinResult Join(Guid sessionId, int roomId, SnapshotMode mode)
         => Join(sessionId, roomId, mode, out _);
 
-    internal RoomJoinResult Join(Guid sessionId, int roomId, SnapshotMode mode, out int assignedRoomId)
+    internal RoomJoinResult Join(Guid sessionId, int roomId, SnapshotMode mode, out int assignedRoomId, CharacterId? character = null)
     {
         if (!_sessions.TryGetSession(sessionId, out var session))
         {
             assignedRoomId = roomId;
             return RoomJoinResult.SessionUnavailable;
         }
-        return Join(session, roomId, mode, out assignedRoomId);
+        return Join(session, roomId, mode, out assignedRoomId, character);
     }
 
     /// <summary>Reserves a seat at TCP accept. The world receives a player only after snapshot mode negotiation.</summary>
@@ -91,7 +98,7 @@ public sealed class RoomManager
         }
     }
 
-    private RoomJoinResult Join(IWorldSession session, int roomId, SnapshotMode mode, out int assignedRoomId)
+    private RoomJoinResult Join(IWorldSession session, int roomId, SnapshotMode mode, out int assignedRoomId, CharacterId? character = null)
     {
         // Membership and room contents change together; disconnect cleanup uses the same lock.
         lock (_sync)
@@ -133,15 +140,29 @@ public sealed class RoomManager
                     return RoomJoinResult.AlreadyInAnotherRoom;
                 }
                 assignedRoomId = room.RoomId;
+                if (character.HasValue && character != membership.Admission.Character)
+                {
+                    return RoomJoinResult.CharacterLocked;
+                }
                 return RoomJoinResult.Success;
             }
-            if (room.MemberCount + room.ReservedSeats >= MAX_PLAYERS_PER_ROOM)
+            bool isTeamRoom = room.RoomId == JoinRoomRequest.TEAM_ROOM_ID;
+            if (isTeamRoom && room.World.IsTeamAdmissionLocked)
+            {
+                return RoomJoinResult.RoomFull;
+            }
+            if (isTeamRoom && !character.HasValue)
+            {
+                return RoomJoinResult.WorldUnavailable;
+            }
+            int capacity = isTeamRoom ? JoinRoomRequest.TEAM_SIZE * 2 : MAX_PLAYERS_PER_ROOM;
+            if (room.MemberCount + room.ReservedSeats >= capacity)
             {
                 return RoomJoinResult.RoomFull;
             }
             // Explicit joins must also leave enough queue capacity for reservations held by other sockets.
             if (!room.World.Commands.HasAdmissionCapacity(room.ReservedSeats) ||
-                !room.World.Commands.TryEnqueueJoin(session, out var admission, mode))
+                !room.World.Commands.TryEnqueueJoin(session, out var admission, mode, character))
             {
                 return RoomJoinResult.WorldUnavailable;
             }
@@ -156,7 +177,7 @@ public sealed class RoomManager
     // Called under _sync. Fill ordinary rooms in ID order before offering the human seat in practice.
     private Room? FindAvailableRoom()
     {
-        for (int id = 1; id <= _rooms.Count; id++)
+        for (int id = 1; id <= _ordinaryRoomCount; id++)
         {
             Room room = _rooms[id];
             if (room != _practiceRoom && CanReserve(room))

@@ -2363,7 +2363,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: "Blue: you    Yellow: others    |    WASD: move    Mouse: look    Esc: release\nLeft Shift: run    Left Ctrl: crouch    Left Alt: dash    Space: jump    Q: barrier    V: shoulder"
+  m_Text: "Blue: you    Yellow: others    |    WASD: move    Mouse: look    Esc: release\nLeft Shift: run    Left Ctrl: crouch    Left Alt: dash    Space: jump    V: shoulder"
 --- !u!1 &1106
 GameObject:
   m_ObjectHideFlags: 0
@@ -2753,6 +2753,7 @@ RectTransform:
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
+  - {fileID: 51101}
   - {fileID: 2031}
   - {fileID: 2041}
   - {fileID: 2051}
@@ -4133,6 +4134,24 @@ MonoBehaviour:
   m_CaretWidth: 1
   m_ReadOnly: 0
   m_ShouldActivateOnSelect: 1
+--- !u!1001 &51100
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 2021}
+    m_Modifications: []
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents: []
+  m_SourcePrefab: {fileID: 100100000, guid: 675388bc44eb4e26b0969e41f31275fb, type: 3}
+--- !u!224 &51101 stripped
+RectTransform:
+  m_CorrespondingSourceObject: {fileID: 60001, guid: 675388bc44eb4e26b0969e41f31275fb, type: 3}
+  m_PrefabInstance: {fileID: 51100}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

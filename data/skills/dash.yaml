@@ -1,0 +1,3 @@
+id: dash
+cooldownMs: 1000
+dashSpeedMetersPerSecond: 22.5

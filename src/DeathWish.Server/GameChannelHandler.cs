@@ -44,6 +44,16 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
         byte[] frame;
         switch (type)
         {
+            case MessageType.SubscribeSkillHud:
+                if (payload.Length != 0)
+                {
+                    throw new InvalidDataException("Skill HUD subscription expects an empty payload.");
+                }
+                if (Session is not null && _rooms.GetActiveMailbox(Session.SessionId) is MovementMailbox mailbox)
+                {
+                    mailbox.IsSkillHudSubscribed = true;
+                }
+                return;
             case MessageType.SubscribeBarriers:
                 if (payload.Length != 0)
                 {
@@ -54,11 +64,12 @@ public sealed class GameChannelHandler : SimpleChannelInboundHandler<IByteBuffer
                     _rooms.GetActiveMailbox(Session.SessionId)?.SubscribeBarriers();
                 }
                 return;
+            case MessageType.UseEquippedSkill:
             case MessageType.SummonBarrier:
                 short barrierYaw = BarrierCodec.DecodeSummon(payload);
                 if (Session is not null)
                 {
-                    _rooms.GetActiveMailbox(Session.SessionId)?.RequestBarrier(barrierYaw);
+                    _rooms.GetActiveMailbox(Session.SessionId)?.RequestBarrier(barrierYaw, type == MessageType.UseEquippedSkill);
                 }
                 return;
             case MessageType.Jump:

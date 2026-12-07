@@ -43,7 +43,7 @@ public sealed class GameServer
 
         var sessions = new SessionManager();
         var rooms = new RoomManager(sessions, _roomCount, GameWorld.DEFAULT_ADMISSION_CAPACITY,
-            GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared, _roomMaps);
+            GameWorld.DEFAULT_MAX_COMMANDS_PER_TICK, _timeProvider, _gravityMetersPerSecondSquared, _roomMaps, enableTeamMatch: true);
         if (_practiceRoomId is int practiceRoomId)
         {
             rooms.StartPractice(practiceRoomId);

@@ -31,7 +31,12 @@ public enum MessageType : byte
     LocomotionWorldSnapshot = 25,
     DamageTaken = 26,
     CombatScore = 30,
-    RenderedMuzzleRay = 31
+    RenderedMuzzleRay = 31,
+    CharacterWorldSnapshot = 32,
+    UseEquippedSkill = 33,
+    SubscribeSkillHud = 34,
+    SkillHudState = 35,
+    TeamMatchState = 36
 }
 
 public static class PacketCodec
@@ -138,6 +143,11 @@ public static class PacketCodec
             throw new InvalidDataException("Unknown snapshot mode.");
         }
         int length = request.Mode == SnapshotMode.Positions ? JOIN_ROOM_ID_SIZE : JOIN_ROOM_ID_SIZE + 1;
+        if (request.Character.HasValue)
+        {
+            Characters.Validate(request.Character.Value);
+            length++;
+        }
         byte[] frame = new byte[HEADER_SIZE + length];
         frame[1] = (byte)length;
         frame[2] = (byte)MessageType.JoinRoomRequest;
@@ -145,6 +155,10 @@ public static class PacketCodec
         if (request.Mode != SnapshotMode.Positions)
         {
             frame[HEADER_SIZE + JOIN_ROOM_ID_SIZE] = (byte)request.Mode;
+        }
+        if (request.Character.HasValue)
+        {
+            frame[HEADER_SIZE + JOIN_ROOM_ID_SIZE + 1] = (byte)request.Character.Value;
         }
         return frame;
     }
@@ -154,6 +168,18 @@ public static class PacketCodec
         if (payload == null)
         {
             throw new ArgumentNullException(nameof(payload));
+        }
+        if (payload.Length == JOIN_ROOM_ID_SIZE + 2)
+        {
+            if (payload[JOIN_ROOM_ID_SIZE] != (byte)SnapshotMode.ScoredCombat)
+            {
+                throw new InvalidDataException("Character selection requires scored combat.");
+            }
+            int selectedRoom = BinaryPrimitives.ReadInt32BigEndian(payload);
+            ValidateRequestedRoomId(selectedRoom);
+            var character = (CharacterId)payload[JOIN_ROOM_ID_SIZE + 1];
+            Characters.Validate(character);
+            return new JoinRoomRequest(selectedRoom, character);
         }
         var mode = SnapshotMode.Positions;
         if (payload.Length == JOIN_ROOM_ID_SIZE + 1)
@@ -283,7 +309,7 @@ public static class PacketCodec
 
     private static void ValidateJoinResponse(int roomId, RoomJoinResult result)
     {
-        if (result > RoomJoinResult.RoomFull)
+        if (result > RoomJoinResult.CharacterLocked)
         {
             throw new InvalidDataException("Unknown room join result.");
         }
@@ -308,7 +334,8 @@ public static class PacketCodec
             type != MessageType.AnimatedWorldSnapshot && type != MessageType.GaitWorldSnapshot &&
             type != MessageType.AimedMoveInput && type != MessageType.AimedGaitWorldSnapshot && type != MessageType.ShotFired &&
             type != MessageType.CombatWorldSnapshot && type != MessageType.LocomotionInput && type != MessageType.LocomotionWorldSnapshot &&
-            type != MessageType.DamageTaken && type != MessageType.CombatScore)
+            type != MessageType.DamageTaken && type != MessageType.CombatScore && type != MessageType.CharacterWorldSnapshot && type != MessageType.UseEquippedSkill &&
+            type != MessageType.SubscribeSkillHud && type != MessageType.SkillHudState && type != MessageType.TeamMatchState)
             throw new InvalidDataException("Unknown message type.");
     }
 }
@@ -344,9 +371,13 @@ public sealed class PacketReader
                 {
                     MessageType.WorldSnapshot => SnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.BarrierRoster => BarrierCodec.MAX_PAYLOAD_LENGTH,
+                    MessageType.SubscribeSkillHud => 0,
+                    MessageType.SkillHudState => SkillHudState.PAYLOAD_SIZE,
+                    MessageType.TeamMatchState => TeamMatchState.PAYLOAD_SIZE,
                     MessageType.AnimatedWorldSnapshot => AnimatedSnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.GaitWorldSnapshot => GaitSnapshotCodec.MAX_PAYLOAD_LENGTH,
                     MessageType.AimedGaitWorldSnapshot => GaitSnapshotCodec.MAX_AIMED_PAYLOAD_LENGTH,
+                    MessageType.CharacterWorldSnapshot => GaitSnapshotCodec.MAX_CHARACTER_PAYLOAD_LENGTH,
                     MessageType.CombatWorldSnapshot or MessageType.LocomotionWorldSnapshot => GaitSnapshotCodec.MAX_COMBAT_PAYLOAD_LENGTH,
                     _ => PacketCodec.MAX_PAYLOAD_LENGTH
                 };

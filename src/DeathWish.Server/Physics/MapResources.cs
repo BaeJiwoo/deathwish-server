@@ -5,6 +5,8 @@ using DeathWish.Protocol;
 
 namespace DeathWish.Server.Physics;
 
+internal readonly record struct SpawnMarker(Vector3 Position, MatchTeam Team, short YawCentidegrees);
+
 /// <summary>Static geometry and checksum of one built-in map.</summary>
 internal sealed class MapResource
 {
@@ -15,12 +17,15 @@ internal sealed class MapResource
     /// <summary>Foot positions of the map's spawn markers in file order; empty when the map has none.</summary>
     internal IReadOnlyList<Vector3> Spawns { get; }
 
-    internal MapResource(byte mapId, uint checksum, IReadOnlyList<Collider> colliders, IReadOnlyList<Vector3> spawns)
+    internal IReadOnlyList<SpawnMarker> Markers { get; }
+
+    internal MapResource(byte mapId, uint checksum, IReadOnlyList<Collider> colliders, IReadOnlyList<SpawnMarker> markers)
     {
         MapId = mapId;
         Checksum = checksum;
         Colliders = colliders;
-        Spawns = spawns;
+        Markers = markers;
+        Spawns = Array.AsReadOnly(markers.Select(marker => marker.Position).ToArray());
     }
 }
 
@@ -87,11 +92,11 @@ internal static class MapResources
     }
 
     /// <summary>Reads the optional "spawns" array written by the map exporter.</summary>
-    private static IReadOnlyList<Vector3> ParseSpawns(byte[] json)
+    private static IReadOnlyList<SpawnMarker> ParseSpawns(byte[] json)
     {
         using var stream = new MemoryStream(json, writable: false);
         using JsonDocument document = JsonDocument.Parse(stream);
-        var spawns = new List<Vector3>();
+        var spawns = new List<SpawnMarker>();
         if (document.RootElement.TryGetProperty("spawns", out JsonElement markers))
         {
             foreach (JsonElement marker in markers.EnumerateArray())
@@ -102,7 +107,14 @@ internal static class MapResources
                 {
                     throw new InvalidDataException("Spawn positions must be finite.");
                 }
-                spawns.Add(foot);
+                var team = marker.TryGetProperty("team", out var teamValue) ? (MatchTeam)teamValue.GetByte() : MatchTeam.None;
+                short yaw = 0;
+                if (marker.TryGetProperty("forward", out var forward))
+                {
+                    const float CENTIDEGREES_PER_RADIAN = 18_000f / MathF.PI;
+                    yaw = checked((short)MathF.Round(MathF.Atan2(forward[0].GetSingle(), forward[2].GetSingle()) * CENTIDEGREES_PER_RADIAN));
+                }
+                spawns.Add(new SpawnMarker(foot, team, yaw));
             }
         }
         return spawns.AsReadOnly();

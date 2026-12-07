@@ -197,16 +197,16 @@ internal static partial class AnimationWorldTests
         }
     }
 
-    private static RoomManager CreateRoomWithWall(SessionManager sessions)
+    private static RoomManager CreateRoomWithWall(SessionManager sessions, CharacterCatalog? characters = null)
     {
         return CreateRoomWithMap(sessions, """
             {"version":1,"units":"meters","upAxis":"Y","frontFace":"clockwise","objects":[
               {"name":"floor","vertices":[[-10,0,-10],[10,0,-10],[10,0,10],[-10,0,10]],"triangles":[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]},
               {"name":"wall","vertices":[[-4,0,1],[-4,3,1],[4,3,1],[4,0,1]],"triangles":[[0,1,2],[0,2,3],[2,1,0],[3,2,0]]}]}
-            """);
+            """, characters);
     }
 
-    private static RoomManager CreateRoomWithMap(SessionManager sessions, string mapJson)
+    private static RoomManager CreateRoomWithMap(SessionManager sessions, string mapJson, CharacterCatalog? characters = null)
     {
         const string MAP_VARIABLE = "DEATHWISH_MAP_PATH";
         string? previous = Environment.GetEnvironmentVariable(MAP_VARIABLE);
@@ -215,7 +215,7 @@ internal static partial class AnimationWorldTests
         {
             File.WriteAllText(path, mapJson);
             Environment.SetEnvironmentVariable(MAP_VARIABLE, path);
-            return new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider());
+            return new RoomManager(sessions, 1, 8, 8, new ManualTimeProvider(), characters: characters);
         }
         finally
         {

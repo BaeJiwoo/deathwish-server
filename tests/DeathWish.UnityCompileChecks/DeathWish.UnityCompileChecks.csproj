@@ -8,6 +8,8 @@
     <DefineConstants>$(DefineConstants);UNITY_EDITOR</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../integrations/Unity/CharacterAppearanceCatalog.cs" />
+    <Compile Include="../../integrations/Unity/ServerConnectionSettings.cs" />
     <Compile Include="../../integrations/Unity/SyncTestClient.cs" />
     <Compile Include="../../integrations/Unity/SyncTestClient.Barriers.cs" />
     <Compile Include="../../integrations/Unity/BarrierWorldView.cs" />
