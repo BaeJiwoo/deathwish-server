@@ -120,6 +120,70 @@ internal static class TeamPlaytest
         return reader.ReadToEnd().Contains("Team playtest joined ");
     }
 
+    internal static async Task RunSoloJudgeAsync(string playerPath)
+    {
+        const int JUDGE_PORT = 17779;
+        const string LOOPBACK = "127.0.0.1";
+        playerPath = Path.GetFullPath(playerPath);
+        if (!File.Exists(playerPath))
+        {
+            throw new FileNotFoundException("Build the current Windows team player first.", playerPath);
+        }
+
+        using var stop = new CancellationTokenSource();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new GameServer(new ServerOptions(LOOPBACK, JUDGE_PORT));
+        Task running = server.RunAsync(stop.Token, () => ready.TrySetResult());
+        try
+        {
+            await await Task.WhenAny(ready.Task, running);
+            if (running.IsCompleted)
+            {
+                throw new InvalidOperationException("Local game server stopped before startup.");
+            }
+
+            using var player = Process.Start(new ProcessStartInfo(playerPath) { UseShellExecute = false })
+                ?? throw new InvalidOperationException("Cannot start Unity player.");
+            try
+            {
+                Task closed = player.WaitForExitAsync();
+                Task bots = PlayAsync(LOOPBACK, JUDGE_PORT, TeamMatchState.CAPACITY - 1, false, stop.Token);
+                try
+                {
+                    Task first = await Task.WhenAny(closed, bots, running);
+                    await first;
+                    if (first == bots)
+                    {
+                        await closed;
+                    }
+                }
+                finally
+                {
+                    stop.Cancel();
+                    try
+                    {
+                        await bots;
+                    }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                if (!player.HasExited)
+                {
+                    player.Kill(entireProcessTree: true);
+                }
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            await running;
+        }
+    }
+
     internal static async Task FillForUnityAsync(string host, int port)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(15));

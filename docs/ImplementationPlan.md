@@ -398,3 +398,6 @@ The authored Q slot and its display logic are retained for future use. Live clie
 | 5~6 | Windows Unity 플레이어 두 개와 MockClient 네 개로 캐릭터 선택, 양 팀 HUD, 5분 전투, 결과 표시, 메인 메뉴 복귀를 검증했다. MockClient 여섯 개로 치른 두 경기에서는 20처치를 넘긴 후에도 5분 종료 시점까지 진행됐다. |
 
 자세한 실행 방법은 [테스트 문서](Testing.md), 실측 결과는 [12월 8일 개발 기록](devlog/2026-12-08.md)에 있다. 서버 인스턴스 하나가 동시에 제공하는 팀전 방은 한 개다.
+
+### Local judging branch
+Run one local 3v3 match per launch with five mock clients and a manually controlled Windows player. The host and six-seat startup are verified. Manual Unity acceptance is pending.

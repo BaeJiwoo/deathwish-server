@@ -73,6 +73,12 @@ if (args.Length == 3 && args[0] == "--team-fill" && int.TryParse(args[2], out in
     return 0;
 }
 
+if (args.Length == 2 && args[0] == "--solo-judge")
+{
+    await TeamPlaytest.RunSoloJudgeAsync(args[1]);
+    return 0;
+}
+
 if (args.Length == 2 && args[0] == "--team-hybrid")
 {
     await TeamPlaytest.RunAsync(args[1]);
